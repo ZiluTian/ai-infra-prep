@@ -1,0 +1,185 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Expert Parallelism(MoE) · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="15"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">16.1 EP 数据流(源码级)</a><a href="#s2">16.2 DeepEP 两种模式(工程细节)</a><a href="#s3">16.3 负载均衡(SLO 视角)</a><a href="#s4">16.4 EP 规模实战</a><a href="#s5">动手</a><a href="#s6">章末自测</a><a href="#s7">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="15"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 16 章 Expert Parallelism(MoE)</h1>
+<blockquote>
+<p>难度 ★★★★★ | 目标 ~30 页 | 前置:Ch13、Ch14
+注:整章 [进阶];与 Ch13 的分工:Ch13 讲算子(kernel/通信量),本章讲<strong>系统</strong>(部署形态/均衡策略/规模实战)。</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>源码级说出 EP 数据流:local router → 路由表 → dispatch all-to-all → 本地 expert GEMM → combine</li>
+<li>解释 DeepEP normal / low-latency 的 buffer 布局、消息粒度与 overlap 机制,给出&quot;prefill 用 normal、decode 用 low-latency&quot;的完整理由</li>
+<li>用数值例子量化&quot;热 expert straggler → p99&quot;,并给出静态放置 / 动态复制 / 请求路由三类策略的成本-收益</li>
+<li>对比单机 EP8 与跨机 EP64 的延迟/吞吐/故障域,说出 DeepSeek 系生产形态(EP×TP 混合)</li>
+</ol>
+</blockquote>
+<h2 id="s1">16.1 EP 数据流(源码级)</h2>
+<pre><code>每个 rank(持有 E/N 个 expert)每层:
+ ① local router:  本卡 token 的 hidden × 全局 router 权重 → top-k 目标 expert + 门控权重
+                   (router 权重全量在每卡,只算不切)
+ ② 路由表:        本卡&quot;我要把 token i 发给哪个 rank&quot;+ 反向&quot;哪些 token 要来我卡上&quot;
+                   → 汇总为 (rank 对, token 列表, 目标 expert 在本地第几个)
+ ③ dispatch:      all-to-all,token hidden 向量发往目标 rank
+ ④ 本地 expert:   grouped GEMM(Ch13 §13.3),按 expert 分组
+ ⑤ combine:       反向 all-to-all,带门控权重;接收方按原 token 位置归并求和
+</code></pre>
+<p><strong>vLLM / SGLang 的实现点</strong>:</p>
+<ul>
+<li><strong>DeepEP 集成</strong>:两框架均以库形式引入 DeepEP(vLLM <code>vllm/distributed/</code> 的 all-to-all 后端;SGLang 同为 DeepEP),自研 grouped GEMM 与之对接</li>
+<li><strong>路由表在哪算</strong>:router 在<strong>每个 rank 本地</strong>(权重复制,计算不切)→ 路由表是&quot;本地算、全局用&quot;——这是 EP 与 TP 的本质差别:TP 的通信是<strong>结果合并</strong>,EP 的通信是<strong>数据搬运(携带路由信息)</strong></li>
+<li><strong>shared expert</strong>:本地 dense MLP,不走 all-to-all(Ch13 §13.1)</li>
+</ul>
+<h2 id="s2">16.2 DeepEP 两种模式(工程细节)</h2>
+<p>Ch13 §13.2 给了模式对比表;这里补<strong>buffer 与 overlap 的工程细节</strong>(面试区分点):</p>
+<p><strong>normal 模式(高吞吐)</strong>:</p>
+<ul>
+<li>节点内走 NVLink P2P(预注册 buffer 对,逐 token 拷贝),跨节点走 IB</li>
+<li>消息粒度小(逐 token),流水线深 → <strong>带宽利用率高</strong>,但每消息固定开销大 → 适合 token 量大的 prefill</li>
+<li>典型 buffer:dispatch 发送/接收 buffer 按 <code>max_tokens_per_rank × hidden</code> 预分配,避免运行时 malloc</li>
+</ul>
+<p><strong>low-latency 模式(decode 专用)</strong>:</p>
+<ul>
+<li><strong>IBGDA</strong>:GPU 直接写 RDMA work queue(绕过 CPU 的 post 路径)→ 消息延迟从 &quot;CPU 往返 + 网络&quot; 降到 &quot;纯网络 + GPU 直发&quot;</li>
+<li><strong>分组 512</strong>:多个 token 打包成一组消息(1D/2D 切分:先节点内 NVLink 归拢,节点间每对一条消息)→ RDMA 消息数 O(节点对),摊薄每消息延迟</li>
+<li><strong>RDMA write(单向)</strong>:发送方直接写接收方 buffer(零接收参与),接收方 GEMM 完成后用 flag/原子计数通知 → 发送方 CPU/GPU 完全不被收发阻塞</li>
+<li><strong>overlap(关键)</strong>:layer i 的 expert GEMM 与 layer i+1 的 all-to-all 在独立 stream 并行;路由在 layer i-1 的 router 后已知(Ch15 §15.3 形态 2)</li>
+</ul>
+<p><strong>为什么 prefill 用 normal、decode 用 low-latency(定量)</strong>:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>prefill</th>
+<th>decode</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>每步 token 量</td>
+<td>batch × chunk(数千+)</td>
+<td>batch(数十~数百)</td>
+</tr>
+<tr>
+<td>每对端消息</td>
+<td>大(MB 级)→ <strong>带宽主导</strong></td>
+<td>小(百 KB~1MB)→ <strong>延迟主导</strong></td>
+</tr>
+<tr>
+<td>模式</td>
+<td>normal(NVLink 深流水吃满带宽)</td>
+<td>low-latency(IBGDA + 分组 + overlap)</td>
+</tr>
+</tbody></table>
+<h2 id="s3">16.3 负载均衡(SLO 视角)</h2>
+<p>Ch13 §13.4 给了链条;这里给<strong>量化与策略成本表</strong>。</p>
+<p><strong>p99 量化(面试数值例)</strong>:EP8、batch 64、top-8(总派发 512 token)。均匀时每卡 64 token;某步热 expert 全落在卡 3:卡 3 = 379 token,其余 = 19 个(379+7×19=512,总量守恒)。grouped GEMM 时间 ∝ M_e(小 M 时近似线性)→ 卡 3 的 GEMM 时间 ≈ 20× 均值;combine all-to-all 等最慢卡 → <strong>该步所有卡都慢 20×</strong>。若热 expert 出现频率 5% → p95 开始抬头、p99 爆炸,而 p50 正常。<strong>结论:MoE 的容量与告警都锚定 p99,不用 p50。</strong></p>
+<p><strong>三类策略的成本-收益(面试按此表讲)</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>策略</th>
+<th>机制</th>
+<th>成本</th>
+<th>生效条件</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>静态放置</strong></td>
+<td>离线统计 expert 热度(对目标流量跑 router)→ 热 expert 分散到多卡、同节点优先</td>
+<td>一次性统计;模型更新后需重算</td>
+<td>热度稳定</td>
+<td>部署期默认做</td>
+</tr>
+<tr>
+<td><strong>动态复制</strong></td>
+<td>热 expert 复制到 k 卡,token 就近分流</td>
+<td>显存 ×k(权重静态,纯拷贝);路由表变更</td>
+<td>持续热度(监控分钟级触发),非瞬时尖峰</td>
+<td>生产热 expert 治理(Ch29 案例 8)</td>
+</tr>
+<tr>
+<td><strong>请求级路由</strong></td>
+<td>多副本时把请求导向&quot;有富余 expert 容量&quot;的副本(副本上报 expert 占用)</td>
+<td>路由层要维护副本状态</td>
+<td>DP 副本数 ≥ 2</td>
+<td>多副本集群</td>
+</tr>
+<tr>
+<td>(capacity + drop)</td>
+<td>每卡 M_e 上限,溢出丢弃</td>
+<td><strong>质量损失</strong></td>
+<td>仅离线/容忍场景</td>
+<td>生产不用</td>
+</tr>
+</tbody></table>
+<p><strong>训练侧</strong>(router bias / aux-loss-free)是治本手段,推理团队只能&quot;读结果&quot;(热度分布)不能用它。</p>
+<blockquote>
+<p><strong>踩坑框:&quot;EP 卡数翻倍,吞吐翻倍&quot;</strong>
+不成立的两处:① all-to-all 的<strong>每对端延迟</strong>不随卡数下降(消息延迟地板),卡数↑ → 参与同步的 rank 数↑ → straggler 概率↑;② 热 expert 的 M_e 偏斜与卡数无关(分布决定)。<strong>EP 扩容的收益上限 = min(带宽, 延迟地板, 最热 expert 卡的 GEMM 时间)</strong>。</p>
+</blockquote>
+<h2 id="s4">16.4 EP 规模实战</h2>
+<p><strong>单机 EP8 vs 跨机 EP64(量级对比,以 671B 级 MoE、decode 为准)</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>单机 EP8(8 卡)</th>
+<th>跨机 EP64(8 节点)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>dispatch 网络</td>
+<td>NVLink(~900GB/s,μs 延迟)</td>
+<td>RDMA(IB 50GB/s/对,μs 延迟地板高)</td>
+</tr>
+<tr>
+<td>每卡 expert 数</td>
+<td>32</td>
+<td>4</td>
+</tr>
+<tr>
+<td>all-to-all 对端</td>
+<td>7(同节点)</td>
+<td>63(跨 7 节点)</td>
+</tr>
+<tr>
+<td>延迟特征</td>
+<td>通信占比 ~5-10%(Ch13)</td>
+<td>通信占比 ~10-20%,straggler 风险×</td>
+</tr>
+<tr>
+<td>故障域</td>
+<td>1 节点</td>
+<td>1 节点挂 → 整个 64 卡组降级(需 DP 冗余)</td>
+</tr>
+<tr>
+<td>适用</td>
+<td>模型 ≤ 8 卡容量</td>
+<td>671B 级必须(权重 671B×2B=1.3TB &gt; 8×80GB)</td>
+</tr>
+</tbody></table>
+<p><strong>DeepSeek 系生产形态(公开资料,量级)</strong>:</p>
+<pre><code>DP: 多副本(每副本 = 一个并行组)
+ └─ 并行组: attention TP8(节点内 NVLink)
+           + expert EP(跨节点,节点内 dispatch 走 NVLink 快路径)
+           + 长 prefill 走 CP(prefill 集群,Ch17)
+</code></pre>
+<p>要点:<strong>attention 与 expert 用不同并行维</strong>——attention 的 GEMM 是稠密的(适合 TP,通信规整),expert 的 GEMM 是 grouped 且数据相关(适合 EP,通信可走 low-latency all-to-all);&quot;节点内快、节点间慢&quot;的拓扑被映射到&quot;TP 在节点内、EP 跨节点&quot;。</p>
+<h2 id="s5">动手</h2>
+<p><strong>实验 16.1(Ch26 承接,半天,多卡)</strong>:单机 EP8 vs TP8(或可用的 MoE 模型,如 Qwen3-30B-A3B):</p>
+<ol>
+<li>同 batch 下 decode 延迟/吞吐对比;nsys 测 all-to-all 占 MoE 层时间比</li>
+<li>故意打偏路由(测试 hook:强制 top-8 集中到前 2 个 expert)→ 测 p99 放大倍数(复现 16.3 的 20× 量级)</li>
+<li>交付物:EP vs TP 对比表 + 偏斜注入的 p99 曲线</li>
+</ol>
+<h2 id="s6">章末自测</h2>
+<ol>
+<li>EP 与 TP 的通信本质差别(结果合并 vs 数据搬运)?路由表在哪算?</li>
+<li>low-latency 模式的三个设计(IBGDA / 分组 512 / RDMA write)各解决什么?</li>
+<li>为什么 prefill 用 normal、decode 用 low-latency(带宽/延迟主导判据)?</li>
+<li>16.3 的 p99 例子:热 expert 出现频率 5%,为什么 p50 正常而 p99 爆炸?</li>
+<li>EP 卡数翻倍吞吐不翻倍的两个原因;EP64 的故障域与 DP 冗余的关系?</li>
+</ol>
+<h2 id="s7">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-D15~D20:&quot;EP 与 TP 通信有何不同?&quot;&quot;DeepEP 两种模式?&quot;&quot;MoE 负载怎么均衡?&quot;&quot;671B 怎么摆?&quot;</li>
+<li>Ch29 案例 1(100B+ MoE 64 卡)与案例 8(热 expert 治理)是本章综合题。</li>
+</ul>
+<footer><a href="ch15.html">上一篇</a><a href="ch17.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

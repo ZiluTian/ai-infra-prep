@@ -1,0 +1,352 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>全书总览与阅读路线 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="38"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">约定</a><a href="#s2">章节依赖图</a><a href="#s3">读者路线 A:中级(3-5 年,会部署、不会深挖)</a><a href="#s4">读者路线 B:高级(5 年+,目标源码级与生产级)</a><a href="#s5">章节总表</a><a href="#s6">写作约定(正文阶段执行)</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="38"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>全书总览与阅读路线</h1>
+<h2 id="s1">约定</h2>
+<ul>
+<li><strong>难度</strong>:★(需少量前置)~ ★★★★★(专家级)。</li>
+<li><strong>分层标记</strong>:章节大纲中 <code>[基础]</code> = 3-5 年读者必读;<code>[进阶]</code> = 5 年+ 或冲源码级/生产级深度者必读。未标注的默认为 <code>[基础]</code>。</li>
+<li><strong>动手</strong>:需 GPU 环境(或可代码走读);<strong>面试钩子</strong>:本章支撑 Ch28 哪类题、Ch29 哪个案例。</li>
+</ul>
+<h2 id="s2">章节依赖图</h2>
+<pre><code>Ch1 推理本质 ──► Ch3 显存 ──► Ch5 PagedAttention ──► Ch6 调度 ──► Ch9 P/D 分离
+Ch2 指标/压测 ─────────────────────────────────► Ch20 性能分析 ──► Ch21 OOM / Ch22 长尾
+Ch10 GPU 架构 ──► Ch11 Attention 算子 ──► Ch12 Triton/CUTLASS ──► Ch13 MoE 算子
+Ch14 并行总览 ──► Ch15 TP / Ch16 EP / Ch17 PP+CP ──► Ch18 网络/NCCL ──► Ch19 集群/硬件
+Ch4 架构总览 ──► Ch7 投机解码;Ch8 量化(推荐先读 Ch10)
+</code></pre>
+<h2 id="s3">读者路线 A:中级(3-5 年,会部署、不会深挖)</h2>
+<blockquote>
+<p>12 周,每周 ~15h。目标:独立读懂一份压测报告、独立完成一次 70B 级调优、能讲清 PagedAttention/Continuous Batching/TP 的原理与代价。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>周</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>W1</td>
+<td>Ch1、Ch3(含动手)+ Ch24 环境搭建</td>
+</tr>
+<tr>
+<td>W2</td>
+<td>Ch2、Ch5</td>
+</tr>
+<tr>
+<td>W3</td>
+<td>Ch6、Ch8</td>
+</tr>
+<tr>
+<td>W4</td>
+<td>Ch4、Ch25 实验一(70B 调优,可边做边学)</td>
+</tr>
+<tr>
+<td>W5</td>
+<td>Ch10、Ch11</td>
+</tr>
+<tr>
+<td>W6</td>
+<td>Ch14、Ch15</td>
+</tr>
+<tr>
+<td>W7</td>
+<td>Ch18(基础)、Ch19</td>
+</tr>
+<tr>
+<td>W8</td>
+<td>Ch20、Ch21</td>
+</tr>
+<tr>
+<td>W9</td>
+<td>Ch22、Ch23</td>
+</tr>
+<tr>
+<td>W10</td>
+<td>Ch26 实验二 + Ch28 题库 A/B/E 自测</td>
+</tr>
+<tr>
+<td>W11</td>
+<td>Ch29 案例 1/2/5/10 + Ch30</td>
+</tr>
+<tr>
+<td>W12</td>
+<td>Ch28 题库 C/D + 模拟面试(Ch30 流程)</td>
+</tr>
+</tbody></table>
+<p>选修(时间充裕再补):Ch7、Ch9、Ch12、Ch13、Ch16、Ch17、Ch27。</p>
+<h2 id="s4">读者路线 B:高级(5 年+,目标源码级与生产级)</h2>
+<blockquote>
+<p>8 周,每周 ~20h。目标:能定位框架级/算子级/通信级问题,能主导 100B+ 或 MoE 集群的优化与稳定性建设,系统设计面试从容。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>周</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>W1</td>
+<td>Ch4-6(源码级读码:调度器、KV manager、model runner)</td>
+</tr>
+<tr>
+<td>W2</td>
+<td>Ch7、Ch8、Ch9、Ch13</td>
+</tr>
+<tr>
+<td>W3</td>
+<td>Ch10、Ch11、Ch12</td>
+</tr>
+<tr>
+<td>W4</td>
+<td>Ch15-18(进阶)</td>
+</tr>
+<tr>
+<td>W5</td>
+<td>Ch14、Ch19、Ch20</td>
+</tr>
+<tr>
+<td>W6</td>
+<td>Ch21、Ch22、Ch23、Ch27</td>
+</tr>
+<tr>
+<td>W7</td>
+<td>Ch28 进阶题 + Ch29 全部 10 案例</td>
+</tr>
+<tr>
+<td>W8</td>
+<td>Ch30 + 模拟面试 + 用自己项目复盘校准全书口径</td>
+</tr>
+</tbody></table>
+<h2 id="s5">章节总表</h2>
+<table>
+<thead>
+<tr>
+<th>章</th>
+<th>标题</th>
+<th>难度</th>
+<th>预计页数</th>
+<th>前置</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>LLM 推理的本质</td>
+<td>★★</td>
+<td>25</td>
+<td>—</td>
+</tr>
+<tr>
+<td>2</td>
+<td>性能指标体系与压测方法论</td>
+<td>★★</td>
+<td>25</td>
+<td>Ch1</td>
+</tr>
+<tr>
+<td>3</td>
+<td>显存模型与容量规划</td>
+<td>★★★</td>
+<td>25</td>
+<td>Ch1</td>
+</tr>
+<tr>
+<td>4</td>
+<td>推理引擎架构总览</td>
+<td>★★★★</td>
+<td>35</td>
+<td>Ch1-3</td>
+</tr>
+<tr>
+<td>5</td>
+<td>PagedAttention 与 KV Cache 管理</td>
+<td>★★★★</td>
+<td>30</td>
+<td>Ch3</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Continuous Batching 与调度器</td>
+<td>★★★★</td>
+<td>30</td>
+<td>Ch4</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Speculative Decoding</td>
+<td>★★★★</td>
+<td>25</td>
+<td>Ch1、Ch6</td>
+</tr>
+<tr>
+<td>8</td>
+<td>量化与数值格式</td>
+<td>★★★★</td>
+<td>25</td>
+<td>Ch3、Ch10(荐)</td>
+</tr>
+<tr>
+<td>9</td>
+<td>P/D 分离</td>
+<td>★★★★★</td>
+<td>20</td>
+<td>Ch5、Ch6、Ch18(荐)</td>
+</tr>
+<tr>
+<td>10</td>
+<td>GPU 架构与性能建模</td>
+<td>★★★</td>
+<td>30</td>
+<td>—</td>
+</tr>
+<tr>
+<td>11</td>
+<td>Attention 算子优化</td>
+<td>★★★★</td>
+<td>30</td>
+<td>Ch10</td>
+</tr>
+<tr>
+<td>12</td>
+<td>Triton、CUTLASS 与 GEMM</td>
+<td>★★★★★</td>
+<td>30</td>
+<td>Ch10</td>
+</tr>
+<tr>
+<td>13</td>
+<td>MoE 算子与推理</td>
+<td>★★★★★</td>
+<td>30</td>
+<td>Ch12</td>
+</tr>
+<tr>
+<td>14</td>
+<td>并行策略总览与决策</td>
+<td>★★★</td>
+<td>25</td>
+<td>—</td>
+</tr>
+<tr>
+<td>15</td>
+<td>Tensor Parallelism 深度</td>
+<td>★★★★</td>
+<td>30</td>
+<td>Ch14</td>
+</tr>
+<tr>
+<td>16</td>
+<td>Expert Parallelism</td>
+<td>★★★★★</td>
+<td>30</td>
+<td>Ch13、Ch14</td>
+</tr>
+<tr>
+<td>17</td>
+<td>Pipeline 与 Context Parallelism</td>
+<td>★★★★</td>
+<td>30</td>
+<td>Ch14</td>
+</tr>
+<tr>
+<td>18</td>
+<td>网络拓扑与 NCCL</td>
+<td>★★★★</td>
+<td>30</td>
+<td>Ch14</td>
+</tr>
+<tr>
+<td>19</td>
+<td>集群实战与硬件选型</td>
+<td>★★★★</td>
+<td>25</td>
+<td>Ch14-18</td>
+</tr>
+<tr>
+<td>20</td>
+<td>系统化性能分析</td>
+<td>★★★★</td>
+<td>30</td>
+<td>Ch2、Ch10</td>
+</tr>
+<tr>
+<td>21</td>
+<td>OOM 与稳定性</td>
+<td>★★★★</td>
+<td>25</td>
+<td>Ch5</td>
+</tr>
+<tr>
+<td>22</td>
+<td>长尾延迟治理</td>
+<td>★★★★★</td>
+<td>25</td>
+<td>Ch20</td>
+</tr>
+<tr>
+<td>23</td>
+<td>生产部署与运维</td>
+<td>★★★★</td>
+<td>30</td>
+<td>Ch20</td>
+</tr>
+<tr>
+<td>24</td>
+<td>实验环境与工具链</td>
+<td>★★★</td>
+<td>20</td>
+<td>—</td>
+</tr>
+<tr>
+<td>25</td>
+<td>实验一:70B 稠密模型调优</td>
+<td>★★★★</td>
+<td>25</td>
+<td>Ch5、Ch6、Ch24</td>
+</tr>
+<tr>
+<td>26</td>
+<td>实验二:MoE 多机部署</td>
+<td>★★★★★</td>
+<td>25</td>
+<td>Ch13、Ch16、Ch24</td>
+</tr>
+<tr>
+<td>27</td>
+<td>实验三:长上下文与 P/D 分离</td>
+<td>★★★★★</td>
+<td>20</td>
+<td>Ch9、Ch17、Ch24</td>
+</tr>
+<tr>
+<td>28</td>
+<td>分类题库与参考答案</td>
+<td>★★★★</td>
+<td>60</td>
+<td>全部</td>
+</tr>
+<tr>
+<td>29</td>
+<td>系统设计案例(10 例)</td>
+<td>★★★★★</td>
+<td>50</td>
+<td>全部</td>
+</tr>
+<tr>
+<td>30</td>
+<td>简历与项目表达</td>
+<td>★★★</td>
+<td>10</td>
+<td>—</td>
+</tr>
+</tbody></table>
+<h2 id="s6">写作约定(正文阶段执行)</h2>
+<ol>
+<li><strong>每章开头</strong>:&quot;读完本章你能做什么&quot;清单(3-5 条,可验证)。</li>
+<li><strong>公式</strong>:编号 + 统一单位制(GB/TB、μs/ms、TFLOPS、GB/s);每个公式配一个手算例子。</li>
+<li><strong>图</strong>:三类——架构图(组件与数据流)、时序图(请求/迭代级 timeline)、Roofline/曲线图;统一编号。</li>
+<li><strong>源码块</strong>:标注框架版本 + 文件路径 + 关键行(版本基线见附录 G);代码保持可读性,超长函数贴&quot;骨架 + 关键行&quot;。</li>
+<li><strong>案例框</strong>:&quot;生产案例&quot;框(脱敏合成案例,标注假设条件);<strong>踩坑框</strong>:&quot;真实坑&quot;(现象 → 误诊 → 正解)。</li>
+<li><strong>每章结尾</strong>:5 道自测题(答案在书末/附录)+ 实验/面试钩子清单。</li>
+<li><strong>数据标注</strong>:所有实测数字标注环境(硬件、框架版本、负载)——没有标注的数字视为不可信。</li>
+</ol>
+<footer><a href="./">全书目录</a><a href="ch1.html">开始阅读</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

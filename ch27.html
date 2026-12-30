@@ -1,0 +1,114 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>实验三:长上下文与 P/D 分离 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="26"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">27.0 实验总览</a><a href="#s2">27.1 128K 上下文:KV 显存验证(Ch3 公式 vs 实测)</a><a href="#s3">27.2 长 prefill 调参(max_num_batched_tokens)</a><a href="#s4">27.3 [可选:2 节点] CP 长上下文 attention</a><a href="#s5">27.4 P/D 分离 A/B(本实验核心)</a><a href="#s6">27.5 综合:SLO 与 goodput(全书公式闭环)</a><a href="#s7">27.6 交付物:&quot;生产级优化报告&quot;(全书综合模板)</a><a href="#s8">章末自测</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="26"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 27 章 实验三:长上下文与 P/D 分离</h1>
+<blockquote>
+<p>难度 ★★★★★ | 目标 ~20 页 | 前置:Ch9、Ch17、Ch24
+硬件:8×H100;P/D 需 2 节点(或单机模拟:两个副本 + 共享 KV 传输路径)
+每步统一格式:命令 → 期望结果 → 常见失败模式 → 思考题。</p>
+<p><strong>交付物</strong>:&quot;生产级优化报告&quot;——全书综合,Ch30 的&quot;45 分钟项目 deep-dive&quot;模板。</p>
+</blockquote>
+<h2 id="s1">27.0 实验总览</h2>
+<pre><code>128K KV 验证(公式 vs 实测)→ 长 prefill 调参 → (CP)→ P/D 分离 A/B → SLO goodput 综合
+主线问题:长上下文 + 高负载下,&quot;一体 vs P/D&quot;的完整成本-收益闭环
+</code></pre>
+<h2 id="s2">27.1 128K 上下文:KV 显存验证(Ch3 公式 vs 实测)</h2>
+<pre><code class="language-bash"># 模型: 70B GQA(TP8)+ 8K/128K 请求各 1 条, 逐条记录 KV 池增量
+# 公式(Ch3 (3-1)): KV/token/卡 = 2 × layers × kv_heads/tp × head_dim × bytes
+# 70B 例: 全模型 2×80×8×128×2B = 320KB/token → TP8 后 40KB/token/卡 → 128K ≈ 5.12GB/卡(全模型 40.96GB)
+vllm serve &lt;model&gt; --tensor-parallel-size 8 --max-model-len 131072 &amp;
+# 发 1 条 128K 请求, 记录: KV 池使用率增量(vLLM metrics) vs 公式值
+</code></pre>
+<p><strong>期望结果</strong>:实测 KV/卡 与公式 <strong>±10% 内</strong>(误差来源:block 对齐、框架预留、attention sink)。<strong>这一步是全书公式体系的&quot;地面真值校验&quot;——公式对不上就回 Ch3 查参数(head 数/head_dim/字节数)。</strong>
+<strong>常见失败模式</strong>:<code>max_model_len</code> 未设 → 长请求被拒;128K 单请求 OOM(KV 池被权重挤占,<code>gpu_memory_utilization</code> 重算,Ch21 §21.1)。
+<strong>思考题</strong>:FP8 KV(若支持)后,单卡 128K 并发上限从 1 变几条(Ch3 回代)?</p>
+<h2 id="s3">27.2 长 prefill 调参(max_num_batched_tokens)</h2>
+<pre><code class="language-bash"># 负载: 纯长 prefill(64K-128K 输入, 输出 256)
+# 扫描: max_num_batched_tokens 4K / 16K / 32K
+# 指标: TTFT、单请求激活峰值(nvidia-smi 采样)、decode 干扰(混入短请求时)
+</code></pre>
+<p><strong>期望结果</strong>:chunk 越大 TTFT 越短(少切块、少调度轮)但<strong>激活峰值越高</strong>(Ch17 §17.1 的 FLOPs/激活账)+ 对 decode 的步时干扰越大;存在负载最优解(典型:16K 级)。<strong>记录&quot;TTFT vs 激活峰值&quot;权衡表</strong>——这就是 Ch17 §17.3 prefill 集群参数的来源。
+<strong>思考题</strong>:为什么 chunk 大小与&quot;节点数&quot;(CP)是同一决策的两种表达?(CP = 把序列切到空间,chunk = 切到时间,Ch17)</p>
+<h2 id="s4">27.3 [可选:2 节点] CP 长上下文 attention</h2>
+<pre><code class="language-bash"># 框架支持 CP 时(或自测 ring attention 最小实现, Ch17 §17.2 伪代码):
+# 对照: 128K prefill, CP1(单节点 TP8) vs CP2(2 节点 × TP4 或 CP2×TP8)
+# 指标: prefill 耗时、NVLink/IB 带宽占用(ns)、KV/卡 显存
+</code></pre>
+<p><strong>期望结果(量级)</strong>:CP2 prefill 耗时 ≈ 单卡/1.5-1.8(非 2×:ring P2P 延迟 + 通信未被完全掩盖,Ch17);KV/卡 减半(§27.1 公式回代)。<strong>带宽核对</strong>:IB 传输段 vs §24.4 基线——低于 50% → GDR/MTU 问题(Ch18)。
+<strong>常见失败模式</strong>:head 数与 CP size 不整除(Ulysses 约束,Ch17 §17.2);CP 与 TP 组的 gang 分配(16 卡整组,Ch14)。
+<strong>思考题</strong>:CP2 只赚 1.7× 而非 2×,缺失的 0.3× 去哪了(延迟/掩盖/归约)?</p>
+<h2 id="s5">27.4 P/D 分离 A/B(本实验核心)</h2>
+<p><strong>架构</strong>(vLLM production disagg / Mooncake,Ch9 §9.4):</p>
+<pre><code class="language-bash"># P 池: vllm serve &lt;model&gt; --tensor-parallel-size 8 --kv-transfer-config &#39;{&quot;kv_connector&quot;:&quot;MooncakeConnector&quot;,&quot;kv_role&quot;:&quot;kv_producer&quot;}&#39;
+# D 池: 同模型, kv_role 改 &quot;kv_consumer&quot;;网关: 按 Ch9 协议路由(prefill 完成 → KV 传输 → decode)
+# (v0.32.0 的 kv_role 取值: kv_producer/kv_both/kv_consumer;早期版本的 prefill/decode 写法已弃用,附录 G §G.5)
+# 对照 A: 一体副本(8 卡, 默认 chunked prefill)
+# 对照 B: P/D(8+8 卡 或 模拟: P 4 卡 + D 4 卡)
+</code></pre>
+<p><strong>负载</strong>:§25.0 的 mixed profile(20% 长文档 = P/D 收益区)+ 前缀复用 50%。<strong>指标(两组同载)</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>一体(A)</th>
+<th>P/D(B)</th>
+<th>判读</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>TTFT p95(长请求)</td>
+<td>高(排队+干扰)</td>
+<td><strong>↓ 40-60%</strong></td>
+<td>P 池无 decode 干扰</td>
+</tr>
+<tr>
+<td>TPOT p99(在跑请求)</td>
+<td>长请求进入时尖刺</td>
+<td><strong>平稳</strong></td>
+<td>D 池纯净</td>
+</tr>
+<tr>
+<td>KV 传输开销</td>
+<td>0</td>
+<td>~2-3% prefill 时间(8K 级,per-rank 分片,Ch9 §9.2)</td>
+<td>长上下文占比</td>
+</tr>
+<tr>
+<td>总吞吐/卡</td>
+<td>基线</td>
+<td>±(卡数不同则归一化)</td>
+<td><strong>关键:$/token,不是吞吐</strong></td>
+</tr>
+<tr>
+<td>网络带宽占用</td>
+<td>0</td>
+<td>IB 占用时序(n)</td>
+<td>与 NCCL 竞争?(Ch18 §18.4)</td>
+</tr>
+</tbody></table>
+<p><strong>期望结论(复现 Ch9 判据)</strong>:长上下文 + 高负载 + 双 SLO → P/D 显著优;<strong>若把负载改成 80% 短请求,P/D 反输</strong>(传输成本主导)——<strong>同一硬件,负载结构决定架构,这就是 Ch9 §9.3 决策公式的实证</strong>。
+<strong>常见失败模式</strong>:KV 传输布局不匹配(P/D 的 TP size 必须一致,Ch9 §9.2);D 池 KV 预留不足(传输中 slot 未预留 → 拒收);P 池超调度(白算 prefill,失败语义,Ch9 §9.2)。
+<strong>思考题</strong>:P:D 配比 1:1 vs 2:1,你的负载(输入/输出 token 比)该选哪个(Ch9 §9.5)?</p>
+<h2 id="s6">27.5 综合:SLO 与 goodput(全书公式闭环)</h2>
+<pre><code>SLO 定义: p95 TTFT &lt; 2s | p99 TPOT &lt; 50ms(§25 负载 + §27.4 架构)
+goodput(Ch2 (2-5)): 满足双 SLO 的并发请求速率(req/s)
+扫描: 并发 32/64/128/256 × 架构 {一体, P/D} → goodput 曲线
+→ 交点 = &quot;该负载下 P/D 开始赢&quot;的并发阈值(你的 Ch9 判据的实测版)
+</code></pre>
+<p><strong>期望结果</strong>:goodput 曲线两线相交,交点左侧一体优、右侧 P/D 优;交点位置与 Ch9 §9.3 的解析估算<strong>同量级</strong>(±50%)。<strong>这一步是本书&quot;公式 → 实测&quot;闭环的完成:从 Ch3 的 KV 公式到 Ch9 的传输成本,全部在真实硬件上对过账。</strong></p>
+<h2 id="s7">27.6 交付物:&quot;生产级优化报告&quot;(全书综合模板)</h2>
+<pre><code class="language-markdown"># 长上下文高并发 serving:一体 vs P/D 的完整决策
+1. 需求与 SLO(带数字): 负载构成、双 SLO、并发目标
+2. 容量估算: Ch3 公式(§27.1 已验真值)+ Ch9 传输成本 → 卡数预算
+3. 架构候选: 一体 / P/D(1:1, 2:1)/ prefill 集群(CP)——各自成本-收益
+4. 实测: §27.2-27.5 全部记录表 + goodput 曲线
+5. 决策: 该负载下选什么(判据引用 Ch9 §9.3)、什么负载下会反转(短请求占比 &gt; X%)
+6. 风险与未解决项: KV 传输失败语义、P 池超调度、网络竞争(各给缓解)
+</code></pre>
+<p><strong>面试讲法(Ch30 模板)</strong>:45 分钟 deep-dive 的结构 = <strong>需求(2min)→ 容量估算白板推(8min)→ 三个候选架构与排除理由(10min)→ 关键实验与数据(12min)→ 权衡与风险(8min)→ 开放问题(5min)</strong>。数据全部来自本实验的 results/ 目录,<strong>每个数字可现场复现</strong>——这是与&quot;背八股&quot;候选人的本质区别。</p>
+<h2 id="s8">章末自测</h2>
+<ol>
+<li>§27.1 的公式验真值:实测与公式差 10% 以上时,检查哪三个参数?</li>
+<li>chunk 大小、CP size、P 池卡数,三个旋钮各控制什么(时间切分/空间切分/算力)?</li>
+<li>P/D A/B 的&quot;关键指标&quot;为什么是 $/token 而不是吞吐(卡数不同时)?</li>
+<li>goodput 曲线的交点为什么是 Ch9 判据的实证?交点左/右各什么结论?</li>
+<li>把 §27.6 模板改写成&quot;128K 上下文 prefill 集群&quot;(Ch29 案例 7)的需求-架构-权衡大纲</li>
+</ol>
+<footer><a href="ch26.html">上一篇</a><a href="ch28.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

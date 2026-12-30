@@ -1,0 +1,102 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>硬件规格表 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="31"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">B.1 书中引用口径对照(避免混淆)</a><a href="#s2">B.2 使用注意</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="31"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>附录 B:硬件规格表</h1>
+<blockquote>
+<p>口径:GPU 单卡规格(稠密算力,非稀疏)。来源 = NVIDIA 官方 datasheet/发布公告。
+<strong>✅ B200 行已于 2026-11-16 复核</strong>(来源:NVIDIA Blackwell datasheet,HGX B200 SXM;第三方流传的&quot;192GB/8TB/s&quot;为 GB200 NVL72 或营销口径,未采用)。书中所有引用 B200 的表述(&quot;7.7TB/s&quot;&quot;FP4 窗口期&quot;等)以本表为准。
+网络列是&quot;常见节点配置&quot;(非 GPU datasheet 内容),随采购配置变化。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>A100 SXM 80GB</th>
+<th>H100 SXM 80GB</th>
+<th>H200 SXM 141GB</th>
+<th>B200 SXM(2026-11-16 复核)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>架构 / 发布</td>
+<td>Ampere,2020</td>
+<td>Hopper,2022</td>
+<td>Hopper,2024</td>
+<td>Blackwell,2024-2025</td>
+</tr>
+<tr>
+<td>HBM 容量</td>
+<td>80GB</td>
+<td>80GB</td>
+<td>141GB</td>
+<td>180GB</td>
+</tr>
+<tr>
+<td>HBM 带宽</td>
+<td>2.0 TB/s</td>
+<td>3.35 TB/s</td>
+<td>4.8 TB/s(+44%)</td>
+<td>7.7 TB/s</td>
+</tr>
+<tr>
+<td>FP16/BF16 稠密</td>
+<td>312 TFLOPS</td>
+<td>989 TFLOPS</td>
+<td>989 TFLOPS(同 H100)</td>
+<td>2.25 PFLOPS</td>
+</tr>
+<tr>
+<td>FP8 稠密</td>
+<td>不支持(无 FP8 TC)</td>
+<td>1979 TFLOPS</td>
+<td>1979 TFLOPS</td>
+<td>4.5 PFLOPS</td>
+</tr>
+<tr>
+<td>FP4 稠密</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>9 PFLOPS</td>
+</tr>
+<tr>
+<td>NVLink</td>
+<td>3 代,600GB/s</td>
+<td>4 代,900GB/s</td>
+<td>4 代,900GB/s</td>
+<td>5 代,1.8TB/s</td>
+</tr>
+<tr>
+<td>NVSwitch 域</td>
+<td>8 卡</td>
+<td>8 卡</td>
+<td>8 卡</td>
+<td>8 卡(单机 1 NVSwitch 量级)</td>
+</tr>
+<tr>
+<td>常见 IB 配置</td>
+<td>4-8×200Gb</td>
+<td>8×400Gb(NDR400)</td>
+<td>8×400Gb</td>
+<td>8×800Gb(XDR)</td>
+</tr>
+<tr>
+<td>内存(系统)常见</td>
+<td>1-2TB</td>
+<td>1-2TB</td>
+<td>1.5-2.5TB</td>
+<td>2-4TB</td>
+</tr>
+</tbody></table>
+<h2 id="s1">B.1 书中引用口径对照(避免混淆)</h2>
+<ul>
+<li>&quot;H100 FP16 ridge ≈ 989/3.35 ≈ 295 FLOP/byte&quot;(Ch1/Ch10 A3):用本表 FP16 稠密 ÷ HBM 带宽。</li>
+<li>&quot;H200 decode +30-40%、KV 并发 ×1.76&quot;(Ch19 §19.1):= 带宽 +44% 打折(attention/通信段不受益)× 显存 +76%。</li>
+<li>&quot;B200 MoE 权重 1/4、decode ×2&quot;(Ch8/Ch28 C26):= FP4 权重字节 ÷4 + 带宽 7.7TB/s,相对 FP8 H100 基线;生态窗口期结论见 Ch12 §12.4 决策清单。</li>
+<li><strong>H800(中国特供变体,Ch10 §10.3/Ch18 §18.1 的坑)</strong>:H100 计算规格不变,<strong>NVLink 降速至 400GB/s</strong> → 节点内 all-reduce 时间 ≈ H100 的 2.25×;采购与验收必须 <code>nvidia-smi topo -m</code> 实测,不认型号铭牌。</li>
+</ul>
+<h2 id="s2">B.2 使用注意</h2>
+<ol>
+<li>表中算力为<strong>稠密(dense)</strong>;稀疏(2:4)规格为稠密 2×,推理框架默认不用。</li>
+<li>实测有效算力 ≠ 峰值:MFU 40-60%(prefill)与 decode 的带宽 roof 才是规划口径(Ch10 §10.2 的 roofline 两条线)。</li>
+<li>同一型号不同 SKU(SXM/PCIe/HBM 容量变体)带宽差 20-40%,<strong>采购单必须落到具体型号</strong>(如 H100 SXM5 80GB 而非&quot;H100&quot;)。</li>
+<li><strong>复核日志</strong>:B200 全行 2026-11-16 已复核(NVIDIA Blackwell datasheet,HGX B200 SXM:180GB HBM3e / 7.7TB/s;稠密 FP16 2.25PF / FP8 4.5PF / FP4 9PF;NVLink5 1.8TB/s;H200 系统内存列与各型号 NVSwitch 代际随采购单核对,见第 3 条)。</li>
+</ol>
+<footer><a href="appA.html">上一篇</a><a href="appC.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

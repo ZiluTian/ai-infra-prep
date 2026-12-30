@@ -1,0 +1,180 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>实验脚本索引 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="35"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">F.1 labs/ 脚本(9 个)</a><a href="#s2">F.2 章节实验 → 工具映射</a><a href="#s3">F.3 实验记录表模板(Markdown)</a><a href="#s4">F.4 缺什么、补什么(诚实清单)</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="35"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>附录 F:实验脚本索引</h1>
+<blockquote>
+<p><code>labs/</code> 仓库现有 9 个可直接运行的脚本(简化实现,对应正文与附录中的公式或实验)。
+正文中的&quot;实验&quot;(Ch16-18, Ch25-27)依赖真实 GPU 环境,其<strong>工具与步骤</strong>在对应章节;本附录负责&quot;哪个脚本支撑哪个公式/实验&quot;的映射,以及实验记录的统一模板。</p>
+</blockquote>
+<h2 id="s1">F.1 labs/ 脚本(9 个)</h2>
+<table>
+<thead>
+<tr>
+<th>脚本</th>
+<th>支撑内容</th>
+<th>用法</th>
+<th>输出</th>
+<th>关联章节</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>bench_basics.py</code></td>
+<td>Ch1&quot;两种形态&quot; + Ch2 基础指标</td>
+<td><code>python bench_basics.py --base-url http://localhost:8000/v1 --model qwen2.5-7b --repeats 3</code>(需本地 OpenAI 兼容服务)</td>
+<td>① decode 恒速性:固定 512 prompt,输出 32/128/512 → TTFT/TPOT/ITL p99;② prefill 增长:输出 32,prompt 256/2048/8192 → TTFT 近似线性</td>
+<td>Ch1/Ch2(实验 2.1 的最小版;正式压测用 GenAI-Perf)</td>
+</tr>
+<tr>
+<td><code>bench_load.py</code></td>
+<td>Ch25 实测法负载生成(三种画像)</td>
+<td><code>python bench_load.py --profile mixed --model qwen2.5-7b --duration 60</code>(需本地 OpenAI 兼容服务)</td>
+<td>① mixed:80% 512in/256out + 20% 8K/512;② prefix50:50% 请求共享 4K 前缀(前缀缓存命中率画像);③ skew:重复 prompt 诱导热 expert(Ch16 §16.3);per-request TTFT/TPOT + p50/p95/p99 汇总</td>
+<td>Ch25 实测法(goodput 曲线基线),Ch27 §27.5,Ch29 案例负载</td>
+</tr>
+<tr>
+<td><code>capacity_planner.py</code></td>
+<td>容量链 (3-1)~(3-5)</td>
+<td><code>python capacity_planner.py --preset llama3-70b --ctx 32768 --lam 20 --lout 512 --goodput 2600</code></td>
+<td>权重/卡 → KV 池/卡 → 并发上限 → 需求吞吐 → TP 组数 × 余量 → 卡数;装不下时直接报&quot;增大 TP 或量化&quot;</td>
+<td>Ch3(公式链的可执行版),Ch29 案例估算,Ch30 白板题 ③</td>
+</tr>
+<tr>
+<td><code>roofline.py</code></td>
+<td>Roofline 模型(§10.2)</td>
+<td><code>python roofline.py --peak 989 --bw 3.35 --ai 1 --name &quot;decode GEMV (batch=1)&quot;</code></td>
+<td>roofline 图 + kernel AI 标注 + ridge 点 + memory/compute-bound 判定 + 可达 TFLOPS(峰值百分比)</td>
+<td>Ch1/Ch10(bound 判定),Ch12(kernel 评估第一问)</td>
+</tr>
+<tr>
+<td><code>comm_planner.py</code></td>
+<td>TP/PP/EP 每步通信量</td>
+<td><code>python comm_planner.py --hidden 8192 --layers 80 --tp 8 --bs 1</code>;<code>--ep 8 --topk 8 --batch 64</code>(MoE)</td>
+<td>每步通信总量/单 op 量 + NVLink 900GB/s 与 IB 50GB/s 两档延迟 + 延迟/带宽主导判读口诀</td>
+<td>Ch13 (13-1)/Ch14 (14-1)(14-2),Ch16 EP 算账,Ch26 实验复用,Ch29 案例 1/5</td>
+</tr>
+<tr>
+<td><code>request_tracer.py</code></td>
+<td>Ch20 L2 分段:per-request 时间戳 + TTFT 三段分解</td>
+<td><code>python request_tracer.py --base-url http://localhost:8000/v1 --model qwen2.5-7b --n 32 --concurrency 8 [--metrics http://localhost:8000/metrics]</code></td>
+<td>① 每请求 t0/首 token/末 token + TTFT/TPOT/E2E;② p50/p95/p99 分位;③ 接 <code>--metrics</code>(vLLM Prometheus)时自动分解服务端排队/prefill/decode 段 → TTFT ≈ 排队 + prefill + 网络</td>
+<td>Ch20 §20.1(L2 插桩),Ch2 §2.3(分位口径)</td>
+</tr>
+<tr>
+<td><code>nccl_baseline.sh</code></td>
+<td>Ch18 §18.4 busbw 验收(×0.875,N=8)</td>
+<td><code>./nccl_baseline.sh --gpus 8</code>(节点内);<code>--hostfile nodes.txt</code>(跨机);<code>--link-bw/--expected</code> 覆盖期望值</td>
+<td>all_reduce/alltoallv 的 busbw 曲线(8M→8G)+ 期望对照(节点内 ~780GB/s、跨机 rail ~350GB/s)+ &quot;低于期望 20% → 拓扑/配置问题&quot;判读</td>
+<td>Ch18 §18.4,附录 C(NCCL 变量)</td>
+</tr>
+<tr>
+<td><code>agent_load.py</code></td>
+<td>附录 H 公式 (H-1)/(H-2) 的可执行版</td>
+<td><code>python agent_load.py --dry-run --sessions 3 --turns 6</code>(不发请求,验证负载构造与账目);实服务:<code>python agent_load.py --model qwen2.5-7b --sessions 4 --turns 8</code>(需本地 OpenAI 兼容服务)</td>
+<td>多轮会话(共享 system 前缀 + 逐轮 delta + 工具结果),会话内串行 / 跨会话并行;逐轮 TTFT + 冷/热 TTFT 比(前缀缓存生效代理)+ naive/增量 prefill 账(η,复现 H-1)</td>
+<td>附录 H §H.1.2/§H.2.1,Ch5 §5.4(50% 复用对照),Ch2 分位口径</td>
+</tr>
+<tr>
+<td><a href="../labs/grpo_mini.py"><code>grpo_mini.py</code></a></td>
+<td>GRPO 组内优势和裁剪目标 (H-6)/(H-7)</td>
+<td>从仓库根目录运行 <code>python labs/grpo_mini.py</code> 或加 <code>--self-test</code>（仅需 CPU 和 Python 标准库）</td>
+<td>混合奖励组、首次更新梯度范数、裁剪项占比、训练题期望奖励；支持单 rollout 和单次更新对照</td>
+<td>附录 H §H.4.7/§H.4.9</td>
+</tr>
+</tbody></table>
+<p><strong>使用纪律</strong>(Ch2 的测量口径同样适用):</p>
+<ul>
+<li>区分脚本估算、本地功能核验与 Ch24–27 的性能[实测]；<code>grpo_mini.py</code> 的结果只描述玩具策略，不是大模型训练或 serving 性能。</li>
+<li><code>capacity_planner.py</code> 的 <code>--goodput</code> 必须填<strong>实测</strong>值(Ch27 §27.5 的 goodput 曲线 knee 点),脚本不替你造数字。</li>
+<li><code>bench_basics.py</code> 的 prompt 是重复词填充(近似 token 数)——正式实验换固定语料(Ch2 §2.3 的语料纪律)。</li>
+<li><code>hook_router.py</code>(Ch16 §16.3 偏斜注入)按设计<strong>由读者自建</strong>(Ch24 §24.5 / Ch26 §26.2 的伪代码骨架),不随 <code>labs/</code> 分发——hook 点依赖目标框架版本。</li>
+</ul>
+<h2 id="s2">F.2 章节实验 → 工具映射</h2>
+<table>
+<thead>
+<tr>
+<th>实验</th>
+<th>章节</th>
+<th>核心工具</th>
+<th>关键产出</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>环境搭建与基线</td>
+<td>Ch24</td>
+<td>docker + <code>nvidia-smi</code> + <code>nccl-tests</code>(附录 C 的调试组)+ 记录表(§24.4)</td>
+<td>硬件/驱动/CUDA/框架版本快照(附录 G 的登记源)</td>
+</tr>
+<tr>
+<td>NCCL 基线 + 带载基线</td>
+<td>Ch18 §18.4</td>
+<td><code>nccl-tests</code>(all_reduce_perf / alltoallv_perf)+ 附录 C 变量组</td>
+<td>busbw 基线表 + 故障注入(NVLink 降级/断 NIC)对照</td>
+</tr>
+<tr>
+<td>实验 16.1:MoE 偏斜注入</td>
+<td>Ch16</td>
+<td>SGLang/vLLM + 测试 hook(强制 top-k 集中)+ DCGM per-rank 步时</td>
+<td>p99 vs 放置策略曲线(热 expert 静态放置的实证)</td>
+</tr>
+<tr>
+<td>实验一:70B 稠密调优</td>
+<td>Ch25</td>
+<td>vLLM + GenAI-Perf + nsys/ncu</td>
+<td>token 预算/chunk/前缀/投机的 A/B 迭代表(§25.4 方法)</td>
+</tr>
+<tr>
+<td>实验二:MoE 多机</td>
+<td>Ch26</td>
+<td>SGLang + DeepEP + DCGM</td>
+<td>EP 放置 + 热 expert A/B(§26.5)+ 投机解码在 MoE 上的曲线</td>
+</tr>
+<tr>
+<td>实验三:长上下文 + P/D</td>
+<td>Ch27</td>
+<td>vLLM P/D 模式 + KV 传输(NIXL 类)+ GenAI-Perf</td>
+<td>P/D A/B + KV 传输时序(对照 Ch9 §9.2 的表)</td>
+</tr>
+<tr>
+<td>故障注入五类</td>
+<td>Ch21 §21.4 / Ch29 案例 9</td>
+<td>kill 进程 / kill 节点 / 断 NIC / ECC 注入 / 3× 过载</td>
+<td>每类的&quot;正确行为&quot;验收(超时而非 hang、shed 生效、告警 &lt;5min)</td>
+</tr>
+</tbody></table>
+<h2 id="s3">F.3 实验记录表模板(Markdown)</h2>
+<blockquote>
+<p>统一骨架,源自 Ch24 §24.4。<strong>每次实验一张表;没有记录的实验 = 没有发生。</strong></p>
+</blockquote>
+<pre><code class="language-markdown"># 实验记录:&lt;一句话标题&gt;
+日期:        YYYY-MM-DD
+硬件:        8×H100 SXM 80GB(NVLink 900GB/s 实测) | 驱动 5xx | CUDA 12.x | IB 8×400Gb
+框架/版本:   vLLM v1.x(commit/版本) | NCCL 2.2x | 模型 Qwen2.5-70B(FP8)
+负载:        λ=xx req/s | 输入 p50/p99 = xx/xx | 输出均值 xx | 前缀命中 xx%
+参数 diff:   相对基线改了什么(每个参数一行,含取值理由)
+---
+| 指标 | 基线 | 本次 | Δ |
+|---|---|---|---|
+| TTFT p50/p95/p99 | | | |
+| TPOT p50/p95/p99 | | | |
+| goodput(tok/s,SLO 内) | | | |
+| 抢占计数 | | | |
+| SM Active / 显存峰值 | | | |
+---
+结论:      (一句话:哪个假设被证实/证伪)
+下一步:    (参数继续扫 / 换架构 / 进 A/B 上线)
+</code></pre>
+<p><strong>字段纪律</strong>:</p>
+<ul>
+<li>&quot;硬件&quot;行必须带<strong>实测</strong>NVLink 带宽(<code>nvidia-smi topo -m</code>),不认型号铭牌(附录 B 的 H800 教训)。</li>
+<li>&quot;参数 diff&quot;必须与基线<strong>一一对应</strong>,多个变量同时改 = 记录作废(Ch2 的单变量纪律)。</li>
+<li>&quot;结论&quot;写<strong>假设的证实/证伪</strong>,不写&quot;效果很好&quot;。</li>
+</ul>
+<h2 id="s4">F.4 缺什么、补什么(诚实清单)</h2>
+<p>outline 规划的 6 类脚本均已独立成 <code>labs/</code> 脚本；后续补充了 <code>bench_load.py</code>、<code>agent_load.py</code> 与 <code>grpo_mini.py</code>，<strong>共 9 个</strong>：</p>
+<ul>
+<li><strong>插桩脚本</strong>(<code>request_tracer.py</code>):per-request t0/首 token/末 token 时间戳 + p50/p95/p99 分位;加 <code>--metrics</code> 接服务端 Prometheus 端点后,可分解服务端排队/prefill/decode 段——对应 Ch20 L2 的&quot;TTFT = 排队 + prefill + 网络&quot;三段。</li>
+<li><strong>nccl 基线脚本</strong>(<code>nccl_baseline.sh</code>):nccl-tests 一键构建 + all_reduce/alltoallv 节点内/跨机运行,输出 busbw 曲线与期望值判读(×0.875,N=8;验收标准 = Ch18 §18.4 的表)。</li>
+<li><strong>agent 负载脚本</strong>(<code>agent_load.py</code>):多轮会话 + 工具循环的 OpenAI 兼容负载生成;会话内轮次串行、跨会话并行;逐轮 TTFT + 冷/热比 + prefill 账(η)。<strong>诚实登记:2026-11-19 新增,<code>--dry-run</code> 已在开发机验证(负载构造与账目,η 与附录 H §H.1.2 手算一致),实服务路径(vLLM/SGLang 端到端)尚未核验</strong>——核验前其输出口径与其余 7 个已核验脚本不等价(附录 G §G.5;核验后按 ③f 口径补登记)。</li>
+<li><strong>GRPO Mini Lab</strong> (<code>grpo_mini.py</code>)：Windows/Python 3.13 的 CPU 自测和对照已通过（附录 G §G.5）；未接入真实 LLM 或 rollout 服务。</li>
+</ul>
+<blockquote>
+<p>补脚本的原则(不变):能复现书中<strong>至少一个带数字的结论</strong>才值得写;否则章节内命令块足够。</p>
+</blockquote>
+<footer><a href="appE.html">上一篇</a><a href="appG.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

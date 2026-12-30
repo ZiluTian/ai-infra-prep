@@ -1,0 +1,377 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>参考文献与延伸阅读 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="34"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">E.1 论文(按主题)</a><a href="#s2">E.2 文档与官方资料(必读级)</a><a href="#s3">E.3 代码仓库(走读入口)</a><a href="#s4">E.4 使用建议</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="34"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>附录 E:参考文献与延伸阅读</h1>
+<blockquote>
+<p>用法:面试前<strong>不需要读完所有论文</strong>,但每篇的&quot;对应章节&quot;标出的机制,你要能用自己的话讲一遍(Ch30 §30.2 三段式)。
+论文按主题分组;文档与代码仓库是&quot;版本基线&quot;(附录 G)的核对对象。</p>
+</blockquote>
+<h2 id="s1">E.1 论文(按主题)</h2>
+<h3>显存管理与 KV</h3>
+<table>
+<thead>
+<tr>
+<th>论文</th>
+<th>一句话</th>
+<th>书中对应</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Kwon et al., <em>Efficient Memory Management for Large Language Model Serving with PagedAttention</em> (SOSP&#39;23, vLLM)</td>
+<td>把 OS 分页搬进 KV:非连续 block + block table,显存浪费 &lt;4%,吞吐 2-4×</td>
+<td>Ch1/Ch3/Ch4(全书的显存模型起点)</td>
+</tr>
+<tr>
+<td>Zheng et al., <em>SGLang: Efficient Execution of Structured Language Model Programs</em> (2024)</td>
+<td>RadixAttention:基数树前缀复用 + 结构化程序编译,前缀命中成为一等性能因子</td>
+<td>Ch4/Ch6(前缀缓存 + 结构化输出)</td>
+</tr>
+<tr>
+<td><em>H2O: Heavy-Hitter Oracle for Efficient Generative Inference of LLMs</em> (2023)</td>
+<td>KV 逐出策略:按累计注意力权重保留 heavy-hitter token</td>
+<td>Ch8/Ch21(KV 治理选项之一)</td>
+</tr>
+<tr>
+<td>Li et al., <em>SnapKV</em> (2024)</td>
+<td>观察窗口 + 重要性排序压缩 KV,长上下文推理省显存</td>
+<td>Ch8(长上下文 KV 策略)</td>
+</tr>
+<tr>
+<td>Xiao et al., <em>Efficient Streaming Language Models with Attention Sinks</em> (2023)</td>
+<td>流式场景保留&quot;注意力汇聚&quot;的前几个 token(sink),否则 streaming 崩塌</td>
+<td>Ch8/Ch11(滑动窗口 + sink 的组合)</td>
+</tr>
+<tr>
+<td><em>LMCache</em> (2023+, 开源)</td>
+<td>KV 复用/offload 中间件:跨请求、跨节点的前缀 KV 共享与分层存储</td>
+<td>Ch9/Ch23(前缀缓存的工程化)</td>
+</tr>
+</tbody></table>
+<h3>Attention kernel</h3>
+<table>
+<thead>
+<tr>
+<th>论文</th>
+<th>一句话</th>
+<th>书中对应</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Dao et al., <em>FlashAttention</em> (2022) / <em>FlashAttention-2</em> (ICML&#39;23)</td>
+<td>IO 感知 attention:tiling + online softmax,不物化 N×N;v2 把并行切到序列维</td>
+<td>Ch11 §11.1-11.3</td>
+</tr>
+<tr>
+<td>Shah et al., <em>FlashAttention-3</em> (2024)</td>
+<td>Hopper 特化:WGMMA 异步流水 + FP8 attention,prefill 再提速</td>
+<td>Ch11 §11.3(FA v1→v3 演进)</td>
+</tr>
+<tr>
+<td><em>FlashInfer Technical Report</em> (2025)</td>
+<td>变长 batch attention kernel 库:decode/prefill 混合、paged KV 的特化实现</td>
+<td>Ch11 §11.5-11.6</td>
+</tr>
+</tbody></table>
+<h3>并行</h3>
+<table>
+<thead>
+<tr>
+<th>论文</th>
+<th>一句话</th>
+<th>书中对应</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Shoeybi et al., <em>Megatron-LM: Training Billion-Parameter LLMs Using Model Parallelism</em> (2019)</td>
+<td>TP 的列切/行切 GEMM + 每层 2 次 all-reduce 的原始设计</td>
+<td>Ch14/Ch15</td>
+</tr>
+<tr>
+<td>Korthikanti et al., <em>Reducing Activation Recomputation in Large Transformer Models</em> (2022)</td>
+<td>序列并行(SP):切 norm/attention 的序列维,激活显存 ÷TP(训练侧)</td>
+<td>Ch14 §SP 段</td>
+</tr>
+<tr>
+<td>Liu et al., <em>Ring Attention with Blockwise Transformers</em> (2023)</td>
+<td>KV 沿环 P2P 轮转 + 与计算重叠,长序列可扩展</td>
+<td>Ch17 §17.2</td>
+</tr>
+</tbody></table>
+<h3>模型(DeepSeek 系)</h3>
+<table>
+<thead>
+<tr>
+<th>论文</th>
+<th>一句话</th>
+<th>书中对应</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><em>DeepSeek-V3 Technical Report</em> (2024)</td>
+<td>671B MoE + MLA + FP8 训练:推理侧 671B 形态(EP + attention TP + CP)的出处</td>
+<td>Ch13/Ch16/Ch17</td>
+</tr>
+<tr>
+<td><em>DeepSeek-R1</em> (2025)</td>
+<td>长推理链负载:输出长度 ×10 量级,decode 池容量与成本的现实标尺</td>
+<td>Ch3/Ch19(负载画像变化)</td>
+</tr>
+</tbody></table>
+<h3>P/D 分离</h3>
+<table>
+<thead>
+<tr>
+<th>论文</th>
+<th>一句话</th>
+<th>书中对应</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Zhong et al., <em>DistServe: Disaggregating Prefill and Decoding for Goodput-optimized LLM Serving</em> (OSDI&#39;24)</td>
+<td>P/D 分离的定量化框架:goodput 分解 + 独立放置,双 SLO 下 2-4× goodput</td>
+<td>Ch9(架构与判据)</td>
+</tr>
+<tr>
+<td>Patel et al., <em>Splitwise: Efficient Generative LLM Inference with Phase Splitting</em> (ISCA&#39;24)</td>
+<td>prefill(算力机)与 decode(带宽机)分池,硬件也可异构</td>
+<td>Ch9 §9.3(判据的硬件版)</td>
+</tr>
+<tr>
+<td><em>Mooncake: A KVCache-centric Disaggregated Architecture for LLM Serving</em> (2024/FAST&#39;25)</td>
+<td>KV 缓存为一等公民:全局 KV 池 + 传输与调度解耦</td>
+<td>Ch9/Ch23</td>
+</tr>
+</tbody></table>
+<h3>投机解码</h3>
+<table>
+<thead>
+<tr>
+<th>论文</th>
+<th>一句话</th>
+<th>书中对应</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Leviathan et al., <em>Fast Inference from Transformers via Speculative Decoding</em> (ICML&#39;23)</td>
+<td>投机解码的无损性:接受/拒绝采样保证输出分布 = target 分布</td>
+<td>Ch7 §7.2(无损性证明梗概)</td>
+</tr>
+<tr>
+<td>Chen et al., <em>Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads</em> (2024)</td>
+<td>目标模型加多个解码头并行出候选,无需独立 draft</td>
+<td>Ch7 §7.3</td>
+</tr>
+<tr>
+<td>Li et al., <em>EAGLE</em> (2024) / <em>EAGLE-2</em> (2024) / <em>EAGLE-3</em> (2025)</td>
+<td>特征级自回归投机:draft 头 + 树验证,加速比与稳定性的标杆</td>
+<td>Ch7 §7.3(α 与加速比曲线)</td>
+</tr>
+<tr>
+<td><em>LLM.n-gram</em> (2024, 开源)</td>
+<td>上下文/自重复 n-gram 提供候选,零 draft 成本;代码类负载效果最好</td>
+<td>Ch7 §7.4(实验 7.1 的工具)</td>
+</tr>
+</tbody></table>
+<h3>量化</h3>
+<table>
+<thead>
+<tr>
+<th>论文</th>
+<th>一句话</th>
+<th>书中对应</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Frantar &amp; Alistarh, <em>GPTQ: Accurate Post-Training Quantization for LLMs</em> (2022)</td>
+<td>逐列 Hessian 误差补偿,4bit 权重的经典算法</td>
+<td>Ch8 §8.2</td>
+</tr>
+<tr>
+<td>Lin et al., <em>AWQ: Activation-aware Weight Quantization for LLMs</em> (2023)</td>
+<td>保护激活显著的通道,4bit 质量更好</td>
+<td>Ch8 §8.2</td>
+</tr>
+<tr>
+<td>Xiao et al., <em>SmoothQuant: Accurate and Efficient Quantized Inference via Channel-wise Smoothness</em> (ICML&#39;23)</td>
+<td>把激活离群值平滑到权重,W8A8 的使能技术</td>
+<td>Ch8 §8.3</td>
+</tr>
+</tbody></table>
+<h3>MoE 推理(开源)</h3>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>一句话</th>
+<th>书中对应</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><em>DeepGEMM</em> (deepseek-ai, 2025)</td>
+<td>TMA multicast 的 FP8 grouped GEMM:MoE 专家计算的 kernel 标杆</td>
+<td>Ch12 §12.3/12.4</td>
+</tr>
+<tr>
+<td><em>DeepEP</em> (deepseek-ai, 2025)</td>
+<td>两种 all-to-all 模式(normal 高吞吐 / low-latency 低延迟)的开源实现</td>
+<td>Ch13 §13.2/13.3</td>
+</tr>
+</tbody></table>
+<h3>Agent 与自我改进(附录 H)</h3>
+<table>
+<thead>
+<tr>
+<th>论文</th>
+<th>一句话</th>
+<th>书中对应</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Yao et al., <em>ReAct: Synergizing Reasoning and Acting in Language Models</em> (2022)</td>
+<td>思考-行动(tool call)交替:agent 工具循环的最小结构</td>
+<td>附录 H §H.1.2</td>
+</tr>
+<tr>
+<td>Shinn et al., <em>Reflexion: Verbal Reinforcement Learning for Self-Improving Language Agents</em> (2023)</td>
+<td>执行→反思→重试:agent 级自我改进的负载形态(近似重复 prompt,前缀缓存黄金负载)</td>
+<td>附录 H §H.3.1</td>
+</tr>
+<tr>
+<td>Madaan et al., <em>Self-Refine: Iterative Refinement with Self-Feedback</em> (2023)</td>
+<td>生成→自评→精修:每任务 2-3× 调用量;自评 = 长输入短输出</td>
+<td>附录 H §H.3</td>
+</tr>
+<tr>
+<td>Zhou et al., <em>STaR: Bootstrapping Reasoning With Reasoning</em> (2023)</td>
+<td>自训练最简管线:生成→验证筛选→回灌;rollout serving 的起点</td>
+<td>附录 H §H.4.1</td>
+</tr>
+<tr>
+<td>Yuan et al., <em>Self-Rewarding Language Models</em> (2024)</td>
+<td>policy 兼任 judge:无额外模型,调用量翻倍,同池资源画像冲突</td>
+<td>附录 H §H.4.4</td>
+</tr>
+<tr>
+<td><a href="https://arxiv.org/html/2402.03300#S4.SS1"><em>DeepSeekMath</em></a> (2024,提出 GRPO)</td>
+<td>同 prompt 多条 rollout、组内优势与裁剪目标</td>
+<td>附录 H §H.4.2/§H.4.5/§H.4.7–§H.4.9</td>
+</tr>
+<tr>
+<td><a href="https://arxiv.org/abs/2305.18290"><em>Direct Preference Optimization</em></a> (2023)</td>
+<td>标准离线 DPO：利用已有偏好对，与在线 rollout 训练对照</td>
+<td>附录 H §H.4.7</td>
+</tr>
+<tr>
+<td><em>DAPO</em> (2025)</td>
+<td>开源 RL 后训练系统口径:rollout 规模与异步管线</td>
+<td>附录 H §H.4.3</td>
+</tr>
+</tbody></table>
+<h2 id="s2">E.2 文档与官方资料(必读级)</h2>
+<ul>
+<li><strong>vLLM 官方文档</strong> + v1 架构设计文档(<code>docs.vllm.ai</code>;v1 的 EngineCore/单进程重构、CUDA graph 分桶、调度器 token 预算行为都从这里核对)——Ch4 版本差异、Ch5 块表、Ch6 调度的核对源。</li>
+<li><strong>SGLang 官方文档</strong>:RadixAttention、overlap scheduling、结构化输出、P/D 分离章节——Ch4/Ch6/Ch11 的 SGLang 口径核对源。</li>
+<li><strong>TensorRT-LLM 文档</strong>:LLM API、in-flight batching、plugin 机制——&quot;什么时候选 TRT-LLM&quot;题(B27)的答案源。</li>
+<li><strong>NVIDIA GenAI-Perf</strong>(原 ai-dynamo/benchmaker):LLM 压测工具(负载生成 + TTFT/TPOT 统计)——Ch24-27 实验的压测入口。</li>
+<li><strong>DCGM 文档</strong>:XID 码表、DIAG、主机/卡级监控——Ch21 卡级故障与 Ch22 监控指纹的码表。</li>
+<li><strong>NCCL 文档</strong>:环境变量全集(附录 C 的 30 项从这里核对默认值)、拓扑识别、SHARP 支持矩阵。</li>
+<li><strong>各框架 release notes</strong>:vLLM v0→v1 的行为变化、SGLang 调度行为、TRT-LLM 参数——<strong>写 Ch4 时逐条核对过,定稿前再核对一遍</strong>(附录 G 的复核项)。</li>
+<li><strong>Agent 框架与 RL 后训练官方文档</strong>:LangGraph / OpenAI Agents SDK / CrewAI / AG2 / LlamaIndex Workflows(附录 H §H.1.1 生态表)+ verl / OpenRLHF / TRL / SkyRL / NeMo-RL(附录 H §H.4.3 框架表,含 NeMo-RL 官方 blog 的步时分解与权重传输 10× 优化、SkyRL 的 async in-flight 权重更新与 staleness bound)——<strong>均为 [官方, 2026-11, 未实机核验]</strong>(附录 G §G.2)。</li>
+</ul>
+<h2 id="s3">E.3 代码仓库(走读入口)</h2>
+<table>
+<thead>
+<tr>
+<th>仓库</th>
+<th>走读重点</th>
+<th>书中对应</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>vllm-project/vllm</code></td>
+<td>v1 的 EngineCore、scheduler(token 预算)、KV cache manager(block table)、attention 后端</td>
+<td>Ch4-7, Ch25</td>
+</tr>
+<tr>
+<td><code>sgl-project/sglang</code></td>
+<td>RadixCache、overlap scheduling、结构化输出约束解码</td>
+<td>Ch4/Ch6/Ch11</td>
+</tr>
+<tr>
+<td><code>NVIDIA/TensorRT-LLM</code></td>
+<td>in-flight batching、executor、plugin 接口</td>
+<td>Ch4(B27)</td>
+</tr>
+<tr>
+<td><code>flashinfer-ai/flashinfer</code></td>
+<td>paged decode/prefill kernel 的 tile 与 split 策略</td>
+<td>Ch11</td>
+</tr>
+<tr>
+<td><code>deepseek-ai/deep_ep</code></td>
+<td>normal/low-latency 两种 all-to-all 的实现差异</td>
+<td>Ch13</td>
+</tr>
+<tr>
+<td><code>deepseek-ai/DeepGEMM</code></td>
+<td>TMA multicast + FP8 grouped GEMM</td>
+<td>Ch12</td>
+</tr>
+<tr>
+<td><code>NVIDIA/nccl-tests</code></td>
+<td>all_reduce_perf / alltoallv_perf 基线</td>
+<td>Ch18, 附录 C</td>
+</tr>
+<tr>
+<td><code>ai-dynamo/benchmaker</code> (GenAI-Perf)</td>
+<td>LLM 压测负载生成</td>
+<td>Ch24-27</td>
+</tr>
+<tr>
+<td><code>microsoft/llm-perf</code></td>
+<td>跨引擎压测对比(辅助口径)</td>
+<td>Ch2 §压测口径</td>
+</tr>
+<tr>
+<td><code>kvcache-ai/Mooncake</code></td>
+<td>KV 池 + 传输层设计</td>
+<td>Ch9</td>
+</tr>
+<tr>
+<td><code>langchain-ai/langgraph</code></td>
+<td>图编排的状态/checkpoint 语义(负载发生视角,非源码走读)</td>
+<td>附录 H §H.1.1</td>
+</tr>
+<tr>
+<td><code>openai/openai-agents-python</code></td>
+<td>Agents SDK:session/handoff 的 OpenAI 兼容调用路径</td>
+<td>附录 H §H.1.1</td>
+</tr>
+<tr>
+<td><code>volcengine/verl</code></td>
+<td>RL 后训练的 vLLM rollout 集成(HybridFlow)</td>
+<td>附录 H §H.4.3</td>
+</tr>
+<tr>
+<td><code>OpenRLHF/OpenRLHF</code> / <code>huggingface/trl</code></td>
+<td>分离式 rollout actor / 训练侧算法库口径</td>
+<td>附录 H §H.4.3</td>
+</tr>
+<tr>
+<td><code>NovaSky-AI/SkyRL</code></td>
+<td>全异步 RL:in-flight 权重更新 + staleness manager(agent RL 主战场)</td>
+<td>附录 H §H.4.3</td>
+</tr>
+<tr>
+<td><code>NVIDIA-NeMo/RL</code></td>
+<td>NeMo-RL:Ray 编排 + Megatron/DTensor 训练后端,vLLM/TRT-LLM/SGLang 生成后端</td>
+<td>附录 H §H.4.3</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>走读纪律(Ch30 §30.2):每个&quot;读过源码&quot;的说法必须能落到<strong>文件 + 方法级</strong>,且带验证它的实验。仓库的 main 分支漂移快——<strong>走读时锁 commit,登记到附录 G</strong>。</p>
+</blockquote>
+<h2 id="s4">E.4 使用建议</h2>
+<ol>
+<li><strong>面试前 7 天</strong>:只读 E.1 里标&quot;书中对应 Ch7/Ch9/Ch13&quot;的论文摘要 + 你简历里用到的项目的论文(PagedAttention / DistServe / EAGLE 三篇是最高频追问源)。</li>
+<li><strong>面试前 3 天</strong>:E.2 的 vLLM v1 设计文档过一遍(版本行为题的弹药),附录 C 的 NCCL 变量过一遍。</li>
+<li><strong>不要做的事</strong>:逐字背论文。面试官问的是&quot;你踩过什么&quot;,不是&quot;论文摘要是什么&quot;——论文是<strong>你的踩坑经验的理论锚点</strong>,不是背诵材料。</li>
+</ol>
+<footer><a href="appD.html">上一篇</a><a href="appF.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

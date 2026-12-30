@@ -1,0 +1,153 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MoE 算子与推理 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="12"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">13.1 MoE 推理数据流</a><a href="#s2">13.2 all-to-all dispatch 与 DeepEP</a><a href="#s3">13.3 Grouped GEMM:不均匀 M 的工程问题</a><a href="#s4">13.4 负载均衡与尾延迟(本章主线)</a><a href="#s5">动手</a><a href="#s6">章末自测</a><a href="#s7">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="12"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 13 章 MoE 算子与推理</h1>
+<blockquote>
+<p>难度 ★★★★★ | 目标 ~30 页 | 前置:Ch12
+注:整章 [进阶];路线 A 读者建议只精读 13.1(数据流)与 13.4(均衡链)。</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>画出 MoE 推理完整数据流(router → dispatch → grouped GEMM → combine),并说清 DeepSeek-V3 的配置(256 routed + 1 shared、top-8)</li>
+<li>精算 all-to-all 通信量,解释 DeepEP normal 与 low-latency 两种模式的差异与场景</li>
+<li>解释 grouped GEMM 的&quot;不均匀 M&quot;问题(permute/padding/零 token expert/launch 开销)</li>
+<li>讲清&quot;数据相关路由 → 热 expert → straggler → p99 长尾&quot;的完整链条与四类缓解手段</li>
+<li>对 vLLM MoE forward 插桩,输出每 expert 的 token 分布与 all-to-all 耗时占比(动手)</li>
+</ol>
+</blockquote>
+<h2 id="s1">13.1 MoE 推理数据流</h2>
+<p>以 DeepSeek-V3 为例:671B 总参数、<strong>256 个 routed expert + 1 个 shared expert</strong>、每 token <strong>top-8</strong>(aux-loss-free 均衡)、hidden 7168、expert intermediate 2048、前 3 层 FFN 为 dense(其余层全为 MoE)。激活参数约 37B(官方量级)。</p>
+<p>每层 MoE 的数据流(EP 场景):</p>
+<pre><code>x (tokens, 7168)
+ ① router:  x @ W_gate (7168→256) → 门控(sigmoid + top-8 选择)
+ ② dispatch: EP all-to-all,token → 目标 expert 所在卡(§13.2)
+ ③ expert GEMM(本卡): gate_proj(7168→2048) + up_proj(7168→2048)
+                     → SiLU×mul → down_proj(2048→7168)
+     —— grouped GEMM:每 expert 一段, M_e 各不相同(§13.3)
+ ④ combine:  反向 all-to-all,按门控权重加权求和,回原 token
+ ⑤ shared expert:本地 dense MLP,不参与通信,输出相加
+</code></pre>
+<p><strong>成本结构(面试口径)</strong>:</p>
+<ul>
+<li>计算:每 token 只过 top-8 expert → FLOPs/token ≈ 2 × 激活参数(37B 量级),远小于 671B</li>
+<li>显存:全量 671B 权重必须<strong>全部驻留</strong>(哪个 token 去哪个 expert 不可预知)→ 容量按总量算(Ch3),计算按激活量算(Ch1)</li>
+<li>通信:每层 2 次 all-to-all(dispatch + combine),量见 13.2</li>
+</ul>
+<h2 id="s2">13.2 all-to-all dispatch 与 DeepEP</h2>
+<p><strong>通信量精算</strong>:</p>
+<pre><code>(13-1) all-to-all 总发送量 ≈ batch × seq × topk × hidden × bytes
+       每卡每对链路 ≈ 总量 / (N−1)(all-to-all:向每个其他卡都发)
+</code></pre>
+<p>手算(EP8、decode、FP16、hidden 7168):batch=64 token、top-8 →
+总量 = 64 × 8 × 7168 × 2B ≈ <strong>7.3 MB/层/步</strong>;每卡向每个对端发 7.3/7 ≈ 1.05 MB;NDR IB 50GB/s 下传输 ≈ 20μs(量级)。</p>
+<p><strong>关键洞察:decode 的 all-to-all 是&quot;延迟主导&quot;不是&quot;带宽主导&quot;</strong>——每步每对端才 ~1MB,填不满 50GB/s 的管道,端到端时间由<strong>消息延迟地板(μs 级)× 轮数 × 同步等待</strong>决定。这就是 MoE decode 通信与 TP all-reduce(消息大、带宽主导)的本质区别,也是 DeepEP 分两种模式的根据。</p>
+<p><strong>DeepEP 两种模式</strong>(DeepSeek 开源,配合 V3/R1 生产部署):</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>normal 模式</th>
+<th>low-latency 模式</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>网络</td>
+<td>节点内 NVLink 为主,跨节点 IB</td>
+<td>跨节点 RDMA,<strong>IBGDA</strong>(GPU 直接 post work queue,不经 CPU)</td>
+</tr>
+<tr>
+<td>粒度</td>
+<td>逐 token,高吞吐</td>
+<td><strong>分组发送</strong>(如 512 一组,1D/2D 切分:先节点内归拢,再节点间一条消息)</td>
+</tr>
+<tr>
+<td>特性</td>
+<td>吞吐优先,可大消息</td>
+<td>延迟优先,GPU 端直接收发、与计算 overlap</td>
+</tr>
+<tr>
+<td>场景</td>
+<td><strong>prefill</strong>(token 量大,带宽是主角)</td>
+<td><strong>decode</strong>(token 少,延迟是主角)</td>
+</tr>
+</tbody></table>
+<p>2D 切分(2D partitioning)的含义:先按节点内 NVLink 域把发往同一节点的 token 聚合(节点内便宜),每个节点对只发一条 RDMA 消息(节点间贵)→ <strong>RDMA 消息数从 O(节点×GPU) 降到 O(节点对)</strong>,延迟大幅降低。</p>
+<p><strong>占比量级</strong>(EP8 单机 NVLink 域,decode 一步 64 token):all-to-all 合计 ~50-150μs;grouped GEMM(激活 37B)~1-2ms → 通信占 <strong>5-10%</strong>。占比不高,但<strong>长尾发生在通信</strong>(§13.4):通信占比低 ≠ 通信无害。</p>
+<h2 id="s3">13.3 Grouped GEMM:不均匀 M 的工程问题</h2>
+<p>E 个 expert,每个 <code>(M_e, N) × (N, K)</code>,M_e 互不相同。naive 做法是 E 个独立 GEMM kernel → 三个问题:</p>
+<ol>
+<li><strong>launch 开销 ×E</strong>:decode 时 M_e = batch × topk / E,例:64 × 8 / 256 ≈ <strong>2</strong>——每 expert 2 行 token 的 GEMM,256 次 kernel 发射,发射本身比计算贵</li>
+<li><strong>小 GEMM 不跑满</strong>:M_e=2 时 tensor core 利用率极低</li>
+<li><strong>零 token expert</strong>:负载不均衡时相当多 expert 一步内 0 token,仍要参与调度</li>
+</ol>
+<p>工程解(Ch12 §12.1 Step 3 的结构展开):</p>
+<table>
+<thead>
+<tr>
+<th>手段</th>
+<th>做法</th>
+<th>代价/适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>permute + grouped GEMM</strong>(主流)</td>
+<td>token 按 expert 排序成连续 <code>(M_total, K)</code>;一个 kernel 内 device 端遍历 (expert, m_tile, n_tile)(CUTLASS grouped GEMM / vLLM <code>fused_moe</code>(Triton)/ TRT-LLM MoE kernel)</td>
+<td>permute 本身是 kernel 开销;零 token expert 的 tile 直接 early-return(Ch12)</td>
+</tr>
+<tr>
+<td><strong>padding</strong></td>
+<td>M_e 补齐到 BM 倍数,tile 网格规整</td>
+<td>热 expert 偏斜时浪费放大;简单场景够用</td>
+</tr>
+<tr>
+<td><strong>GEMV 切换</strong></td>
+<td>M_e &lt; 16 走 GEMV kernel(FlashInfer GEMV / TC-GEMV),M_e 大走 GEMM</td>
+<td>vLLM fused_moe 内置该判断;避免&quot;用大 GEMM 算 2 行&quot;</td>
+</tr>
+<tr>
+<td><strong>gate/up 融合</strong></td>
+<td>gate_proj + up_proj 一次 GEMM 出 2N 列,epilogue 内 SiLU×mul</td>
+<td>省一次 HBM 往返 + 一次 launch</td>
+</tr>
+</tbody></table>
+<p><strong>精度(接 Ch8 §8.5)</strong>:expert 权重是激进量化的主战场——per-expert per-group scale;热 expert 保高精度、冷 expert 激进(流量分布决定精度分配)。</p>
+<h2 id="s4">13.4 负载均衡与尾延迟(本章主线)</h2>
+<p><strong>完整链条(必须能一口气讲完)</strong>:</p>
+<pre><code>数据相关路由(router 看内容选 expert)
+  → token 分布 Zipf 式,少数热 expert 吸走大量 token
+  → EP 下热 expert 所在卡的 M_e ≫ 均值
+  → 该卡 GEMM 时间 ≫ 其他卡
+  → 下一层 all-to-all 要等所有卡(同步点)
+  → 全层时延 = 最慢卡 → 热 expert 卡成为 straggler
+  → p99 尾延迟(Ch22),而 p50 完全正常
+</code></pre>
+<p><strong>数值例子(量级)</strong>:EP8、batch 64、top-8(总派发 64×8=512 token),理想每卡 64 token;若热 expert 集中在卡 3:卡 3 收 379 token,其余各 19(379+7×19=512,总量守恒)→ GEMM 时间比 ≈ 20× → 该层 all-to-all 完成时间 ≈ 20 × 均匀情形。<strong>p50 看不出,p99 爆炸</strong>——MoE 的 SLO 容量必须按 p99 设计。</p>
+<p><strong>缓解手段(分层,面试按&quot;训练侧 → 放置 → 复制 → 路由&quot;讲)</strong>:</p>
+<ol>
+<li><strong>训练侧</strong>(router 设计):aux-loss / router bias(V3 的 aux-loss-free:对 router 概率加 bias 项),平滑分布——治本,但只在训练期生效</li>
+<li><strong>放置(静态)</strong>:拓扑感知放置热 expert——热 expert 分散到尽量多的卡(避免两个热 expert 同卡);节点内 NVLink 域优先(节点内 dispatch 快);依据是<strong>离线的 expert 热度统计</strong>(对目标流量跑 router 统计)</li>
+<li><strong>复制(动态)</strong>:热 expert 复制到多卡,token 就近分流;代价:显存 ×N + 通信模式变化 + 副本一致性(权重静态,复制是纯拷贝);触发条件:持续热度监控(分钟级),不是瞬时尖峰</li>
+<li><strong>请求级路由(接 Ch19)</strong>:多副本时,把请求导向&quot;有富余 expert 容量&quot;的副本——把 expert 均衡问题抬到请求路由层解决</li>
+<li><strong>capacity factor + drop</strong>(了解即可):给每卡 M_e 上限,超了丢弃部分 token;有质量损失,生产一般不用,训练/离线容忍场景才有</li>
+</ol>
+<blockquote>
+<p><strong>踩坑框:&quot;MoE 激活参数少,所以肯定比稠密快&quot;</strong>
+算与存都更快,没错;但<strong>时延方差更大</strong>——decode 长尾由最热 expert 卡决定,不由均值决定。两条工程结论:① MoE 容量规划按 p99 不按 p50;② &quot;TP8 换成 EP8 提速 30%&quot;这种均值结论,必须附 p99 才能进生产决策。</p>
+</blockquote>
+<h2 id="s5">动手</h2>
+<p><strong>实验 13.1(1-2 小时,有 GPU + vLLM/SGLang,MoE 模型)</strong>:</p>
+<ol>
+<li>用 Qwen3-30B-A3B(或可用的 DeepSeek 轻量版)起服务,压测时 hook router 的 top-k 输出,累计每 expert 的 token 数 → 输出 <strong>top-10 热 expert 表 + 分布 Gini 系数</strong></li>
+<li>nsys/torch profiler 抓 MoE 层:dispatch/combine(all-to-all)占该层 forward 的时间占比</li>
+<li>交付物:&quot;热 expert 表 + 通信占比&quot;,直接作为 Ch29 案例 8(热 expert 治理)的输入数据</li>
+</ol>
+<h2 id="s6">章末自测</h2>
+<ol>
+<li>画出 V3 MoE 层四段数据流;shared expert 与 routed expert 在计算/显存/通信上各有什么特点?</li>
+<li>精算:EP8、batch 64、top-8、hidden 7168、FP16,每层 all-to-all 总发送量与每卡每对端量;为什么 decode 场景它是&quot;延迟主导&quot;?</li>
+<li>prefill 用 normal 模式、decode 用 low-latency 模式——从带宽/延迟两个维度解释</li>
+<li>grouped GEMM 为什么对 MoE 是刚需?零 token expert 在 kernel 里如何被跳过?</li>
+<li>热 expert → p99 的完整链条;五个缓解手段中,哪两个在&quot;部署后&quot;生效?</li>
+</ol>
+<h2 id="s7">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-C17~C24:&quot;MoE 的 EP all-to-all 怎么做?&quot;&quot;DeepEP 两种模式区别?&quot;&quot;grouped GEMM 怎么高效?&quot;&quot;MoE 尾延迟从哪来、怎么治?&quot;</li>
+<li>Ch29 案例 1(100B+ MoE 生产级 serving,64 卡)与案例 8(MoE 热 expert 治理)是本章的综合题。</li>
+</ul>
+<footer><a href="ch12.html">上一篇</a><a href="ch14.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

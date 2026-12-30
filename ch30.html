@@ -1,0 +1,259 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>简历与项目表达 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="29"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">30.1 推理优化项目怎么写进简历</a><a href="#s2">30.2 源码级经验怎么讲</a><a href="#s3">30.3 常见简历红旗与修正</a><a href="#s4">30.4 模拟面试流程</a><a href="#s5">30.5 反问清单</a><a href="#s6">章末自测</a><a href="#s7">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="29"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 30 章 简历与项目表达</h1>
+<blockquote>
+<p>~10 页 | 前置:Ch25-27(实验交付物即素材)、Ch28-29(题库与案例即弹药)
+目标:把 Ch25-27 的实验产物 + 前六 Part 的知识,变成<strong>可被追问、可被验证、可被复述</strong>的面试材料。
+本章不是&quot;话术合集&quot;——话术背不出深度。它给的是<strong>结构</strong>:STAR 骨架、数据口径、红旗自检、模拟流程、反问清单。</p>
+</blockquote>
+<h2 id="s1">30.1 推理优化项目怎么写进简历</h2>
+<h3>STAR + 量化的骨架</h3>
+<p>一段&quot;可面试&quot;的项目描述 = <strong>S/T(1 句)→ A(2-3 句,机制级)→ R(2-3 句,数字级)</strong>:</p>
+<ul>
+<li><strong>S/T</strong>:什么负载、什么硬件、什么 SLO(1 句,给面试官坐标系)。</li>
+<li><strong>A</strong>:你做了什么<strong>机制级</strong>的动作(不是&quot;优化了性能&quot;,是&quot;用 nsys 定位 launch-bound → token 预算 2K→8K + chunked prefill + 前缀路由&quot;)。</li>
+<li><strong>R</strong>:数字 + <strong>口径</strong>(&quot;p95 TTFT −45%,真实负载画像压测,Ch2 口径&quot;)。</li>
+</ul>
+<h3>量化指标词表(从中选 3-5 个,别堆)</h3>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>指标</th>
+<th>例子</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>延迟</td>
+<td>TTFT/TPOT p95/p99 变化</td>
+<td>p95 TTFT −45%(8K 桶)</td>
+</tr>
+<tr>
+<td>吞吐</td>
+<td>goodput / 吞吐变化、$/M token</td>
+<td>goodput +90%;$/M token −38%</td>
+</tr>
+<tr>
+<td>容量</td>
+<td>并发、KV 使用率、卡数</td>
+<td>同卡数并发 32→110;或 需求不变省 N 卡</td>
+</tr>
+<tr>
+<td>稳定性</td>
+<td>p99/p50 比值、抢占计数、故障 MTTR</td>
+<td>p99/p50 3.1→1.6;夜间抢占 0</td>
+</tr>
+<tr>
+<td>成本</td>
+<td>利用率、峰谷</td>
+<td>集群利用率 41%→68%(SM Active 口径)</td>
+</tr>
+</tbody></table>
+<p><strong>每个数字必须能跟一句&quot;怎么测的&quot;</strong>(Ch2 的测量口径:负载画像 + 分位 + 分桶 + 硬件/版本快照)。面试官听到数字的第一反应是&quot;可复现吗&quot;——口径句就是答案。</p>
+<h3>范本(基于 Ch25 实验一,数字为示意 [假设],替换为你自己的实测)</h3>
+<blockquote>
+<p><strong>70B 稠密模型生产部署与性能调优</strong>(S: 高并发 chat 服务,H100 × 8 节点,SLO p95 TTFT 2s / p99 TPOT 100ms)</p>
+<ul>
+<li>用 nsys/ncu 三层定位(Ch20 L1→L3)发现吞吐瓶颈 = 小 batch + CPU launch gap;token 预算 2K→8K、开 chunked prefill、前缀感知路由,压测用真实负载画像(长短 8:2 + 前缀 50%)。</li>
+<li>结果:p95 TTFT −45%、p99 TPOT −28%、goodput +90%;$/M token −38%(Ch2 口径,同硬件同负载 A/B)。</li>
+<li>上线配套:性能回归 CI(nightly bench,5% 门禁)+ 灰度 5%→100%(Ch23 §23.4)。</li>
+</ul>
+</blockquote>
+<p>三行的信息密度:第一行给坐标,第二行给<strong>机制 + 方法</strong>,第三行给<strong>数字 + 口径 + 工程闭环</strong>。任何一行被追问都能展开成 Ch25/Ch20/Ch23 的内容。</p>
+<h3>难度分级(写之前先定档)</h3>
+<ul>
+<li><strong>中级(3-5 年)</strong>:1-2 个项目,每个覆盖&quot;部署 → 画像 → 调参 → 压测 → 上线&quot;闭环;强调<strong>方法完整性</strong>(Ch20 三层、Ch2 口径)而非规模。</li>
+<li><strong>高级(5 年+)</strong>:至少 1 个<strong>架构级</strong>项目(P/D、EP 多机、容量规划)+ 1 个<strong>成本闭环</strong>(案例 4/10 的口径)+ 1 次<strong>重大事故主导</strong>(案例 9 的语义)。强调<strong>权衡与决策</strong>(为什么选 X 不选 Y,代价是什么)。</li>
+</ul>
+<h2 id="s2">30.2 源码级经验怎么讲</h2>
+<h3>反模式 vs 正确模式</h3>
+<table>
+<thead>
+<tr>
+<th>反模式(零信息量)</th>
+<th>正确模式(三段:改了什么 / 在哪定位的 / 拿到什么数据)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>&quot;我读过 vLLM 源码&quot;</td>
+<td>&quot;nsys 看到 decode 步 2ms gap,先验证 CUDA graph 是否生效(分桶 + block table 间接,Ch12 §12.3),确认逃逸在采样 kernel;ncu 看 Memory SOL 65% 后做了融合,kernel 数 400→180,gap 降到 0.4ms&quot;</td>
+</tr>
+<tr>
+<td>&quot;我懂调度器&quot;</td>
+<td>&quot;token 预算是 goodput 核心旋钮(Ch28 B14);我按 Ch25 §25.4 方法对 2K/4K/8K/16K 做了 A/B 扫描,得到 p99/吞吐交换曲线,生产值按 SLO 拐点定&quot;</td>
+</tr>
+<tr>
+<td>&quot;我了解 MoE&quot;</td>
+<td>&quot;Ch16 实验 16.1 的偏斜注入(测试 hook 强制 top-8 集中)复现了 p99 ×4;静态放置热 expert 后 p99 回落 30%,与 Ch13 §13.4 的量化一致&quot;</td>
+</tr>
+</tbody></table>
+<h3>三个层级,简历里必须可区分</h3>
+<ol>
+<li><strong>用过</strong>(部署/配置/调参)→ 可讲:参数选择理由 + 压测数据。</li>
+<li><strong>剖析过</strong>(nsys/ncu/DCGM 定位到机制)→ 可讲:证据链(L1→L2→L3,Ch20)。</li>
+<li><strong>改过</strong>(kernel/调度器/框架的内网改动或 PR)→ 可讲:改动动机 + 对照实验 + 回归(Ch23 §23.4)。</li>
+</ol>
+<p><strong>没有第 3 层不丢人,但绝不能把第 1 层说成第 3 层</strong>——面试官用&quot;具体改的哪个文件、哪个方法、diff 大概长什么样&quot;(全书源码引用就是 文件+方法 级的口径)三问即知。</p>
+<h3>没改过源码,怎么讲&quot;源码级理解&quot;</h3>
+<p>讲&quot;<strong>读过的代码路径 + 验证它的实验</strong>&quot;:如&quot;我读过 vLLM v1 调度器的 token 预算分配路径(文件+方法级),并用实验 6.1 的模拟器复现了其调度行为,与引擎指标吻合&quot;。<strong>理解 = 能预测行为 + 有实验佐证</strong>,这是可展示的,不需要 commit 记录。</p>
+<h2 id="s3">30.3 常见简历红旗与修正</h2>
+<table>
+<thead>
+<tr>
+<th>红旗</th>
+<th>为什么减分</th>
+<th>修正</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>只有&quot;部署过 vLLM/SGLang&quot;</td>
+<td>部署是起点不是成果;&quot;部署后做了什么&quot;答不出 = 操作工</td>
+<td>补调优闭环:画像 → 定位 → 调参 → 数据(30.1 范本)</td>
+</tr>
+<tr>
+<td>无数据 / &quot;显著优化&quot;</td>
+<td>无法验证,且暴露没有压测纪律</td>
+<td>任何&quot;显著&quot;换成分位数字 + 口径(Ch2)</td>
+</tr>
+<tr>
+<td>无权衡(&quot;开 FP8 就快了&quot;)</td>
+<td>不知道代价 = 没真正做过;FP8 有质量门禁/长上下文退化/生态成本</td>
+<td>句式固定为:&quot;做了 X,代价是 Y,用 Z 验证了可接受&quot;</td>
+</tr>
+<tr>
+<td>指标不可复现(裸数字)</td>
+<td>面试官会问&quot;什么负载、什么硬件、什么版本&quot;</td>
+<td>数字后跟三件套:负载画像 + 硬件快照 + 模型/引擎版本(Ch2 可复现性要求)</td>
+</tr>
+<tr>
+<td>术语堆叠(Roofline、WGMMA、all-to-all 无上下文)</td>
+<td>背概念 vs 用概念,一问即穿</td>
+<td>每个术语绑一个具体使用场景(&quot;Roofline 用来判定 decode 是 memory-bound,指导我选 W4A16 而不是堆卡&quot;)</td>
+</tr>
+<tr>
+<td>角色夸大(全团队 = 我)</td>
+<td>追问&quot;你具体负责哪部分&quot;会崩</td>
+<td>&quot;我负责 X,团队做了 Y,其中 Z 是我的设计&quot;——边界清晰反而加分</td>
+</tr>
+<tr>
+<td>纯运维无剖析</td>
+<td>5 年+ 岗位要&quot;性能判断力&quot;,不只是&quot;会操作&quot;</td>
+<td>至少一个完整的 L1→L2→L3 定位链(Ch20)+ 一个&quot;反直觉&quot;结论(如&quot;GPU util 低但吞吐差,根因是 CPU 调度&quot;)</td>
+</tr>
+<tr>
+<td>只有成功没有失败</td>
+<td>真实工程必有 detour;全成功 = 不可信</td>
+<td>准备一个&quot;走过的弯路&quot;(30.4 要求带一个失败案例进面试)</td>
+</tr>
+</tbody></table>
+<p><strong>自检方法</strong>:把简历给一个没参与的人读 3 分钟,让他列出&quot;最想追问的 3 个数字/3 个术语&quot;——你答不全的,就是红旗。</p>
+<h2 id="s4">30.4 模拟面试流程</h2>
+<blockquote>
+<p>标准四段(总 ~2.5-3h):30min 自我介绍与项目概览 → 60min 项目 deep-dive → 45min 系统设计(Ch29 抽题)→ 45min 白板/编码。</p>
+</blockquote>
+<h3>① 自我介绍(30min 段里实际讲 3-5min)</h3>
+<ul>
+<li><strong>3-5min 版</strong>(必背但别背出背诵感):一句话定位(&quot;X 年推理 serving,最擅长性能定位与容量规划&quot;)→ 两个项目各 3 行(30.1 骨架压缩)→ 一句想强调的(&quot;最近在做 P/D 分离的容量规划,案例 10 的完整链路&quot;)。</li>
+<li><strong>15min 版</strong>:每个项目展开&quot;一个最有代表性的定位过程&quot;(Ch20 五段式:现象 → 假设 → 证据 → 结论 → 回归)。</li>
+<li>原则:<strong>说深的一点点透,胜过说宽的样样点到</strong>——深度展示 30.2 的层级,广度靠后续追问自然展开。</li>
+</ul>
+<h3>② 项目 deep-dive(60min)</h3>
+<ul>
+<li><strong>骨架 = Ch27 §27.6 报告模板</strong>:背景/负载 → 架构 → 调优过程(<strong>3-4 次迭代,每次&quot;假设 → 证据 → 结论&quot;</strong>→ 最终数据 → 权衡与代价 → &quot;如果重来会不同&quot;。</li>
+<li><strong>面试官的追问顺序(按此准备)</strong>:&quot;为什么选 X(不选 Y)&quot;→ &quot;如果 X 不 work 你试过什么&quot;→ &quot;怎么测的&quot;→ &quot;代价是什么&quot;→ &quot;上线后出过什么问题&quot;。</li>
+<li><strong>必须带一个失败案例</strong>(&quot;最大的 detour&quot;):如&quot;chunk 开 16K 以为 TTFT 更好,p99 反而 ×2——长 prefill 占步,Ch28 B23 的反直觉;后来回 8K 并用 P/D 立项&quot;。失败案例 + 正确归因 = 高级信号。</li>
+<li>数据新鲜度:<strong>面试前 30 天内重跑过 bench</strong>(脚本在 labs/ 与 Ch24 环境),被问&quot;最近一次压测是什么时候&quot;答得出日期。</li>
+</ul>
+<h3>③ 系统设计(45min,Ch29 抽题)</h3>
+<ul>
+<li>高频:案例 1 / 5 / 10(综合度最高);案例 2 / 8 常作追问分支。</li>
+<li>节奏(Ch29 章首):5min 澄清 + 10min 算账 + 15min 架构 + 5min 留追问。<strong>算账段必须出声套 Ch3 公式</strong>——静默心算 = 面试官无法验证你的方法。</li>
+</ul>
+<h3>④ 白板/编码(45min)</h3>
+<p>三选一,按岗位调整(问清&quot;想看哪类&quot;):</p>
+<ol>
+<li><strong>Triton kernel</strong>:fused RMSNorm(Ch12 §12.1 Step 1)或 paged decode attention 骨架(Ch11 §11.6)。<strong>正确性优先</strong>(与 torch 参照对比),性能第二(讲清 tile 选择与 online softmax 状态)。</li>
+<li><strong>调度器模拟器</strong>(Python ~100 行,Ch6):waiting/running 队列 + token 预算 + 抢占 + chunked prefill;输出 TTFT/TPOT 随负载的曲线;能回答&quot;预算从 2K 加到 8K,曲线怎么变&quot;。</li>
+<li><strong>容量计算器</strong>(labs/capacity_planner.py 骨架,现场推导 Ch3 公式链):输入流量 → 输出卡数;能现场改一个参数(前缀命中率)看结果变化。</li>
+</ol>
+<h3>面试前 24h 清单</h3>
+<ul>
+<li><input disabled="" type="checkbox"> 简历里每个数字能脱口而出&quot;怎么测的&quot;(30.3 自检)</li>
+<li><input disabled="" type="checkbox"> Ch28:3 分钟版抽 20 题自测(A/B/E 各若干,遮住答案说)</li>
+<li><input disabled="" type="checkbox"> Ch29:选 1 个案例按 40min 计时练一遍,对照 ◆ 评审点打钩</li>
+<li><input disabled="" type="checkbox"> 白板题:RMSNorm 的 Triton 伪代码默写一遍(或调度器模拟器的核心循环)</li>
+<li><input disabled="" type="checkbox"> 反问清单(30.5)按目标岗位挑 3 个</li>
+</ul>
+<h2 id="s5">30.5 反问清单</h2>
+<blockquote>
+<p>技术轮末尾用,≤3 个,按重要性排序;薪酬福利留到 HR 轮。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>问什么</th>
+<th>它暴露什么</th>
+<th>怎么反推岗位真实水平</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>&quot;现在线上 LLM 服务最大的 SLO 是什么?当前最大瓶颈在哪?&quot;</td>
+<td>团队阶段:greenfield / 爬坡 / 救火</td>
+<td>答&quot;刚起步&quot; = 建设型(方法完整者加分);答&quot;p99 尖刺 / 容量紧&quot; = 救火型(Ch20-23 技能直接对口);答&quot;没有显式 SLO&quot; = 成熟度偏低(要评估你是否要当那个建 SLO 的人)</td>
+</tr>
+<tr>
+<td>&quot;集群规模与硬件构成?&quot;</td>
+<td>技术天花板</td>
+<td>单机 7B/14B = 部署岗;多机 H100/H200 + MoE = 分布式岗(Ch13-19 弹药全用得上);B200 占比高 = 窗口期红利(Ch28 C26)</td>
+</tr>
+<tr>
+<td>&quot;推理引擎用什么?kernel 层谁维护?&quot;</td>
+<td>岗位深度</td>
+<td>纯 vLLM/SGLang 用户 = 引擎调优 + 容量;有自研 kernel 团队 = 可往 Ch11-13 深挖;两可 = 问&quot;kernel 层和 serving 层的边界在哪&quot;</td>
+</tr>
+<tr>
+<td>&quot;容量规划和成本核算怎么做的?有没有 $/M token 口径?&quot;</td>
+<td>组织成熟度</td>
+<td>有口径 + 租户归因 = 成熟(Ch19 §19.4/Ch23 §23.3);没有 = 你的机会(案例 10 是现成的提案)</td>
+</tr>
+<tr>
+<td>&quot;性能回归怎么做?CI 里有 nightly bench 吗?&quot;</td>
+<td>工程纪律</td>
+<td>有门禁 = 进组即产出;没有 = 你前 3 个月的活(既是工作也是卖点)</td>
+</tr>
+<tr>
+<td>&quot;训练和推理是否混部?&quot;</td>
+<td>负载复杂度</td>
+<td>混部集群 → 峰谷/隔离/抢占话题(Ch19 §19.4);纯推理 → 容量规划主线</td>
+</tr>
+<tr>
+<td>&quot;模型族是什么?稠密 / MoE / 长上下文?&quot;</td>
+<td>决定 Ch29 抽哪个案例</td>
+<td>据此把 30.4 的演练重心移到对应案例(稠密 → 1/2/7;MoE → 1/8;长上下文 → 3/5)</td>
+</tr>
+<tr>
+<td>&quot;未来 6 个月最大的技术挑战?&quot;</td>
+<td>≈ 岗位职责的真实描述</td>
+<td>答&quot;上 P/D&quot; = 你会被考案例 5;答&quot;成本降 50%&quot; = 案例 4;答&quot;671B 上线&quot; = 案例 1 + 9</td>
+</tr>
+<tr>
+<td>&quot;这个岗位的 scope 和成长路径?&quot;</td>
+<td>5 年+ 必问</td>
+<td>看 ownership 边界:是&quot;负责一个池&quot;还是&quot;负责推理平台&quot;——与前六 Part 的能力模型对表</td>
+</tr>
+</tbody></table>
+<p><strong>反推公式(心里用,不说出口)</strong>:<code>岗位水平 ≈ SLO 成熟度 × 集群规模 × kernel 归属 × 成本治理</code>。四项里两项以上低于你的技能档 = 降级风险(简历与岗位错配,面试会显得&quot;过度&quot;——反过来,你的简历也应按反推结果<strong>裁剪深度</strong>:对救火型团队多讲 Ch20-23,对建设型团队多讲 Ch3/Ch14 的规划能力)。</p>
+<p><strong>礼仪边界</strong>:不问竞品/别家待遇;不追问团队人事(离职率可委婉问&quot;团队稳定吗&quot;);每个反问后<strong>停顿听完整答案再追半句</strong>(&quot;P/D 的话,现在 P:D 配比是静态还是动态?&quot;)——追问半句 = 真在听,不是走完流程。</p>
+<h2 id="s6">章末自测</h2>
+<ol>
+<li>用 30.1 的骨架写你的项目段(STAR + 3 个数字,每个数字带口径句),按 30.3 的表逐行过一遍。</li>
+<li>选一条源码级经验,用&quot;改了什么 / 在哪定位的 / 拿到什么数据&quot;三段重写,并标注你的层级(用过/剖析过/改过)。</li>
+<li>写 3-5min 自我介绍并计时(超 5min 砍项目,不砍定位句)。</li>
+<li>带一个失败案例进模拟:用 Ch20 五段式讲它(现象 → 假设 → 证据 → 结论 → 回归),重点练&quot;归因正确&quot;而非&quot;结果漂亮&quot;。</li>
+<li>Ch29 抽 1 案例,40min 计时,请人按该案例&quot;预期追问&quot;节发问。</li>
+</ol>
+<h2 id="s7">面试钩子</h2>
+<ul>
+<li>本章是 Ch28-29 的&quot;使用说明&quot;:题库(点)、案例(面)、项目表达(体)——<strong>先点后面后体</strong>(Ch28 使用建议第 5 条)。</li>
+<li>素材闭环:Ch25-27 实验交付物 → 30.1 简历段 → 30.4 deep-dive 脚本(Ch27 §27.6 模板)→ 30.5 反问反推岗位 → 按岗位裁剪 Ch28 的复习重点。</li>
+<li>最后一句话(面试里的压舱石):<strong>&quot;我的每个数字都能复现,我的每个架构决策都有被否掉的备选&quot;</strong>——前者是 Ch2 的纪律,后者是 Ch29 的 ◆ 评审点。</li>
+</ul>
+<footer><a href="ch29.html">上一篇</a><a href="appA.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

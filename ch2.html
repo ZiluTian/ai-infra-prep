@@ -1,0 +1,179 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>性能指标体系与压测方法论 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="1"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">2.1 指标精确定义:面试高频,且是压测的起点</a><a href="#s2">2.2 负载模型:压测结果可信的前提</a><a href="#s3">2.3 工具链:vLLM bench_serving / GenAI-Perf / LLMPerf</a><a href="#s4">2.4 常见坑(现象 → 误诊 → 正解)</a><a href="#s5">2.5 [进阶] SLO 约束的吞吐实验:找 goodput 曲线</a><a href="#s6">动手:7B 压测报告</a><a href="#s7">章末自测</a><a href="#s8">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="1"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 2 章 性能指标体系与压测方法论</h1>
+<blockquote>
+<p>难度 ★★ | 目标 ~25 页 | 前置:Ch1</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>精确定义 TTFT / TPOT / ITL / E2E / 吞吐 / goodput,并能从原始时间戳算出它们</li>
+<li>设计负载模型(到达过程 × prompt 分布 × 输出分布 × 前缀复用率),并解释为什么没声明假设的压测结果不可比</li>
+<li>选对压测工具,正确区分客户端计时与服务端日志各自的角色</li>
+<li>写一份&quot;可信&quot;压测报告:固定 seed / 模型 / GPU 状态 / 三次重复</li>
+<li>识别并处置本章列出的 5 类常见压测坑</li>
+<li>[进阶] 设计 SLO 约束的吞吐实验,找出 goodput 与 knee/saturation 两个点</li>
+</ol>
+</blockquote>
+<h2 id="s1">2.1 指标精确定义:面试高频,且是压测的起点</h2>
+<p>先看一条请求的时间线:</p>
+<pre><code>t0 ──────────────────────────── t_first ──── ──── ──── t_end
+|  排队 |      prefill | 首个decode | decode…decode |
+|─────────────── TTFT ──────────────|── ITL ─ ITL ─ ITL ─|
+|────────────────────── E2E ─────────────────────────────|
+</code></pre>
+<ul>
+<li>t0:请求发出(到达引擎);t_first:收到首个输出 token;t_end:收到最后一个 token</li>
+<li>n_out:输出 token 数</li>
+</ul>
+<p>四个核心指标的精确定义:</p>
+<blockquote>
+<p><strong>(2-1) TTFT = t_first − t0 = 排队等待 + prefill + 首个 decode 步</strong></p>
+<p><strong>(2-2) TPOT = (E2E − TTFT) / (n_out − 1)</strong></p>
+<p><strong>(2-3) ITL_i = t_i − t_{i−1}</strong>(逐 token 时间序列,相邻两 token 各一个)</p>
+<p><strong>(2-4) E2E = t_end − t0</strong></p>
+</blockquote>
+<p>三个易混淆点(面试追问常在这里):</p>
+<ol>
+<li><strong>TTFT 是&quot;请求级&quot;指标,且包含排队等待</strong>。所以 TTFT 分布 = 调度状态 + prefill 成本 + 首步延迟的混合,<strong>不能读成&quot;prefill 花了多久&quot;</strong>。要把排队 / prefill / decode 拆开,必须看服务端日志(vLLM <code>log_stats</code> 提供分段)——这是第 20 章 L2 组件拆解的数据基础。</li>
+<li><strong>TPOT 是聚合值,ITL 是时间序列</strong>。TPOT 会稀释尖刺:一次抢占重算可能造成某个 ITL 飙到 500ms,但输出 512 token 时 TPOT 几乎不动。<strong>看长尾应该看 ITL 分布,而不是 TPOT</strong>——这是第 22 章 p99 排查的第一课。</li>
+<li><strong>TTFT 与 TPOT 测的是不同的物理量</strong>:TTFT 主要由 排队 + prefill 决定(算力 + 调度),TPOT 主要由 decode 的 batch 状态决定(带宽 + 调度)。第 1 章的&quot;两种形态&quot;正好对应这两个指标——<strong>优化 TTFT 和优化 TPOT 是两份不同的工作</strong>,压测报告里混着谈是常见错误。</li>
+</ol>
+<p>吞吐:</p>
+<ul>
+<li>请求级:req/s(完成请求数 / 时间)</li>
+<li>token 级:系统吞吐 = 总输出 token / 总时间(tokens/s)</li>
+</ul>
+<p>注意:<strong>&quot;吞吐&quot;永远是负载曲线上的一个点</strong>。&quot;吞吐 5000 tokens/s&quot;必须附带&quot;并发 32 时&quot;才有意义。曲线上有两个特殊点(2.5 节展开):</p>
+<ul>
+<li><strong>saturation 点</strong>:吞吐不再随并发上升的并发</li>
+<li><strong>SLO knee 点</strong>:SLO(Service Level Objective,服务水平目标,如&quot;p95 TTFT &lt; 2s 且 p95 TPOT &lt; 50ms&quot;,与业务约定的延迟/质量约束)即将被违反的并发</li>
+</ul>
+<p>goodput(本书的核心吞吐指标):</p>
+<blockquote>
+<p><strong>(2-5) goodput = SLO 约束下的最大可持续输出 tokens/s</strong></p>
+</blockquote>
+<p>定义:给定 SLO(例:p95 TTFT &lt; 2s 且 p95 TPOT &lt; 50ms),逐步加压直到 SLO 被违反,取最后一个满足点处的吞吐。再往上就是&quot;违反 SLO 的裸吞吐&quot;,没有业务意义——SLO 破了的第 4 个 percentile 和系统挂掉没有本质区别。<strong>本书约定:不带 SLO 约束的&quot;吞吐&quot;一律视为不完整指标。</strong></p>
+<p>分位数:</p>
+<ul>
+<li>p50 / p95 / p99:50% / 95% / 99% 的请求(或 token)低于该值</li>
+<li><strong>尾部才是真实 SLO</strong>:p99 = 10s 意味着每 100 个用户有 1 个等 10 秒</li>
+<li>健康度指标:<strong>p99/p50 比值</strong>。≈1-2 为健康;&gt; 3 说明系统存在系统性长尾问题(第 22 章)。比值比绝对值有用——绝对值随模型 / 负载变,比值反映的是&quot;系统自身的调度健康度&quot;</li>
+</ul>
+<blockquote>
+<p><strong>案例框(示意数字):同一个模型,goodput 因 SLO 不同差 4 倍</strong>
+7B on 8×H100:定义 SLO 为 &quot;p95 TPOT &lt; 50ms&quot; 时 goodput ≈ X;放宽到 &quot;&lt; 100ms&quot; ≈ 2X;&quot;无 SLO 压到饱和&quot; ≈ 4X(此时 p99 TPOT &gt; 500ms)。同一硬件、同一配置,三份压测报告&quot;都正确&quot;,数字却差 4 倍——SLO 不固定,压测数字就不能用于容量规划。</p>
+</blockquote>
+<h2 id="s2">2.2 负载模型:压测结果可信的前提</h2>
+<p>一次压测 = <strong>到达过程 × prompt 分布 × 输出分布 × 前缀复用率</strong>。四个变量任何一个没声明,结果都不可比。</p>
+<p><strong>1. 到达过程</strong></p>
+<ul>
+<li>固定 QPS:确定性,用于容量验证与 A/B 对比(其余全固定、只动一个变量)</li>
+<li>泊松过程:逼近真实在线到达,生产容量测试的默认选择</li>
+<li>突发(burst):模拟秒杀 / 活动(如 10× QPS 持续 10s),用于长尾与 shed(load shedding,过载时主动拒绝一小部分请求以保护多数请求,Ch22)测试(第 22 章)</li>
+</ul>
+<p><strong>2. prompt 分布</strong></p>
+<ul>
+<li>定长:最简,用于 kernel / 参数对比(第 25 章实验主力)</li>
+<li>长度分布:真实 trace(ShareGPT、AzureLLM 开放 trace)带长尾,输入 1K-8K 常见,RAG 场景可到 100K+</li>
+<li><strong>前缀复用率</strong>:0%(全随机)/ 50%(共享 system prompt + 不同用户内容)/ 高复用(RAG:固定 top-k 文档前缀)。这个变量能把 TTFT 差出一个量级(第 5 章前缀缓存)——<strong>并发相同、复用率不同的两份报告不可比</strong></li>
+</ul>
+<p><strong>3. 输出长度分布</strong></p>
+<ul>
+<li>定长:decode 性能测试(第 25 章)</li>
+<li>真实分布:写作类任务输出长、问答类短,常用对数正态近似</li>
+<li>输出长度直接决定每请求的 decode 时长 → 决定 KV 占用时间与 batch 组成</li>
+</ul>
+<p><strong>4. 压测报告的&quot;三问&quot;约定</strong></p>
+<p>每份压测报告的负载定义段必须回答:<strong>多少请求?什么分布(到达 × 输入 × 输出 × 复用率)?平均输出多长?</strong> 答不出来,报告里的数字只是数字。</p>
+<p>[进阶] 设计负载时还要问&quot;这个负载压 SLO 的哪个分量&quot;:TTFT SLO → 长 prompt + 高并发;TPOT SLO → 高并发 + 长输出;goodput → 扫整条曲线(2.5)。</p>
+<h2 id="s3">2.3 工具链:vLLM bench_serving / GenAI-Perf / LLMPerf</h2>
+<p>选型原则:先够用最熟悉的,指标口径一致比工具先进更重要。</p>
+<ul>
+<li><strong>vLLM <code>bench_serving</code></strong>(内置,本书实验默认):OpenAI 兼容协议;输出 TTFT / TPOT / ITL 分位数 + 吞吐;关键参数:<code>--num-prompts</code>、<code>--request-rate</code>(泊松 QPS)、<code>--dataset-name sharegpt</code>(真实 prompt 分布)、<code>--max-concurrency</code></li>
+<li><strong>NVIDIA GenAI-Perf(benchmaker)</strong>:完整的 SLO / goodput 指标体系、多机场景,NVIDIA 栈基线</li>
+<li><strong>MS LLMPerf</strong>:goodput 为中心,多 provider</li>
+</ul>
+<p><strong>客户端计时 vs 服务端日志(必须双轨)</strong>:</p>
+<ul>
+<li>客户端:含网络、网关、TLS——用户实际体感,正式报告的主口径</li>
+<li>服务端(vLLM <code>log_stats</code>):引擎内部真实分段(排队 / prefill / decode)——辅助口径,用于拆解(第 20 章的基础)</li>
+<li>两者差距大时,问题在网关 / 网络层——差距本身就是一个排查点,不要&quot;取平均&quot;</li>
+</ul>
+<p><strong>warmup 与 cold start(两个用途,别混)</strong>:</p>
+<ul>
+<li>warmup(应丢弃):前 N 个请求含引擎编译、CUDA graph 捕获(把一串 kernel 录成图一次提交,大幅降低每步 CPU launch 开销,Ch12 §12.3)、Triton JIT(Triton:开源 GPU kernel DSL,Python 风格写、JIT 编译到 PTX,Ch12)、前缀缓存冷启动——压测结论只基于 warmup 后数据</li>
+<li>cold start(是指标本身):扩容 / 重启后的第一个请求是真实线上场景(第 23 章),其 TTFT 单独统计,不混入稳态数据</li>
+</ul>
+<p><strong>硬件状态固定(每次运行前检查并记录)</strong>:</p>
+<ul>
+<li><code>nvidia-smi</code>:power limit、clock、温度、共驻进程</li>
+<li>DCGM(Data Center GPU Manager,NVIDIA GPU 监控守护进程,SM Active/时钟/降频以字段 ID 暴露,Ch10 §10.4):throttle 原因(HW/SW Power、Thermal)</li>
+<li>驱动 / CUDA / 框架版本(登记附录 G 版本基线)</li>
+</ul>
+<h2 id="s4">2.4 常见坑(现象 → 误诊 → 正解)</h2>
+<ol>
+<li><strong>越压越慢(降频)</strong>:持续高负载 → 功耗墙 → 降频。现象:前 100 请求快、后段慢,曲线&quot;衰减&quot;。误诊:模型或框架有问题。正解:监控 clock + <code>power limit</code>;提功耗上限,或承认稳态值——<strong>线上稳态就是这个状态,压测必须压到稳态</strong>。</li>
+<li><strong>碎片未预热(冷显存池)</strong>:冷进程下首批长请求被拒 / OOM,随后正常。现象:前期错误零星、后段干净。误诊:显存不够。正解:warmup + 预热负载;核对框架预分配(<code>gpu-memory-utilization</code>)。</li>
+<li><strong>限流 / 重试污染数据</strong>:客户端对 429 / 超时重试 → 单个&quot;请求&quot;时长跨多次尝试。现象:少数请求 TTFT 极端大。误诊:系统长尾。正解:重试单独统计,或用服务端日志(服务端不感知客户端重试)。</li>
+<li><strong>客户端瓶颈</strong>:单机客户端并发 1000,客户端自己发不动。现象:&quot;吞吐&quot;早饱和,但服务端 GPU 利用率还不高。正解:服务端日志交叉核对——服务端吞吐 &gt; 客户端吞吐即客户端瓶颈,加客户端节点。</li>
+<li><strong>输出长度漂移</strong>:温度 / prompt 漂移使输出比预期长 → &quot;吞吐&quot;虚高、单请求延迟失控。现象:同 prompt 两次运行平均输出长度不同。正解:固定 seed + temperature=0,或在报告中记录实际输出长度分布。</li>
+</ol>
+<blockquote>
+<p>五个坑的共性:压测测的是&quot;系统&quot;,而系统包含 GPU 电源策略、显存池状态、客户端、网关。<strong>除被测变量外,其余全部固定</strong>——这是压测纪律的全部。</p>
+</blockquote>
+<h2 id="s5">2.5 [进阶] SLO 约束的吞吐实验:找 goodput 曲线</h2>
+<p>步骤(可直接模板化成脚本):</p>
+<ol>
+<li>固定 SLO(例:p95 TTFT &lt; 2s 且 p95 TPOT &lt; 50ms)</li>
+<li>扫并发(或 QPS):1, 2, 4, 8, 16, 32, 64, 128;每点稳态 ≥ 60s,丢弃 warmup</li>
+<li>每点记录:p50/p95/p99(TTFT、TPOT)、系统吞吐、SLO 达标率</li>
+<li>goodput = SLO 满足的最大并发处的吞吐(公式 2-5)</li>
+<li>画两条曲线:吞吐-并发、SLO 达标率-并发</li>
+</ol>
+<p><strong>读曲线的三个点</strong>:</p>
+<ul>
+<li><strong>knee 点</strong>:SLO 达标率开始下跌的并发 = 容量规划点(第 3 章容量公式与第 23 章 autoscaling 的输入)</li>
+<li><strong>saturation 点</strong>:吞吐曲线平台 = 裸容量上限(&quot;还能压多少&quot;的参考)</li>
+<li><strong>两者间距</strong>:knee 明显 &lt; saturation → &quot;还有容量但 SLO 先破了&quot;→ 问题是<strong>长尾不是容量</strong>(转第 22 章);knee ≈ saturation → 容量问题(第 3、19 章)</li>
+</ul>
+<blockquote>
+<p><strong>案例框(合成,数字为示意):knee &lt; saturation 是最容易误诊的场景</strong>
+某团队把并发压到吞吐平台,结论&quot;到容量上限了,该买卡&quot;。实际 knee 点在 saturation 的 60% 处:SLO 先被长 prefill 混入 decode batch 打碎(p95 TPOT 尖刺)。开 chunked prefill(第 6 章)后 knee 右移 ~40%——<strong>没买卡,SLO 达标</strong>。结论:先看 knee 与 saturation 的间距,再决定&quot;买卡&quot;还是&quot;调调度&quot;。</p>
+</blockquote>
+<h2 id="s6">动手:7B 压测报告</h2>
+<blockquote>
+<p>环境:单卡(≥24GB)或 8×H100(72B 级);vLLM;模板与脚本见第 24 章</p>
+</blockquote>
+<p><strong>实验 2.1(60 分钟)</strong></p>
+<ol>
+<li>部署 7B(vLLM,默认参数)</li>
+<li>跑三组负载(每组 128 请求,丢弃 16 个 warmup):<ul>
+<li>A:定长 input 512 / output 128,QPS=4(固定)</li>
+<li>B:ShareGPT 分布(<code>--dataset-name sharegpt</code>),QPS=4</li>
+<li>C:50% 共享前缀(一半请求共享 256-token system prompt),QPS=4</li>
+</ul>
+</li>
+<li>填记录表(每配置重复 3 次取均值):TTFT/TPOT/ITL p50/p95/p99、吞吐、SLO 达标率(设 SLO:p95 TTFT &lt; 1s,p95 TPOT &lt; 80ms)</li>
+<li>按模板写一页报告</li>
+</ol>
+<p><strong>报告模板</strong>:</p>
+<pre><code># 压测报告:&lt;模型&gt; @ &lt;硬件&gt;
+## 1. 环境(框架版本 / 驱动 / 功耗上限 / 共驻进程 / 版本基线编号)
+## 2. 负载定义(三问:多少请求 / 什么分布 / 平均输出长度;含复用率)
+## 3. 结果(A/B/C 表格;客户端口径,服务端口径另表)
+## 4. goodput(SLO 定义 + 满足点吞吐)
+## 5. 异常与坑(逐条对照 §2.4 五个坑打勾)
+## 6. 结论(一句话:该配置容量为 __,瓶颈是 __)
+</code></pre>
+<p><strong>交付物</strong>:这份报告是第 25 章调优实验的&quot;对照组&quot;——后续一切优化效果都以它为基线报相对变化。</p>
+<h2 id="s7">章末自测</h2>
+<ol>
+<li>写出 TTFT / TPOT / ITL 的精确定义(公式),并解释为什么看长尾要用 ITL 而不是 TPOT</li>
+<li>goodput 与吞吐的区别?为什么本书把&quot;不带 SLO 约束的吞吐&quot;视为不完整指标?</li>
+<li>列出压测必须声明的负载四要素;举一个&quot;两份报告不可比&quot;的具体例子</li>
+<li>为什么 p99/p50 是健康度指标?比值 &gt; 3 说明什么,下一步去哪里查?</li>
+<li>&quot;越压越慢&quot;给出三个可能原因,各说一种查法</li>
+</ol>
+<h2 id="s8">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-E01~E06:&quot;TTFT 怎么测才准?(为什么必须含排队)&quot;&quot;goodput 和吞吐的区别?怎么找 goodput?&quot;&quot;一份可信的压测报告长什么样?&quot;</li>
+<li>Ch25 的报告模板即本章交付物;Ch20 的 L2 组件拆解建立在本章的服务端数据口径上。</li>
+</ul>
+<footer><a href="ch1.html">上一篇</a><a href="ch3.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

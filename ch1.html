@@ -1,0 +1,224 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM 推理的本质:为什么 serving 和训练是两回事 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="0"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">1.1 一次 forward:同一个模型,两种工作负载</a><a href="#s2">1.2 KV Cache 为什么是必然:用显存换计算</a><a href="#s3">1.3 GQA / MQA:模型侧的第一道 KV 优化</a><a href="#s4">1.4 为什么推理&quot;难&quot;:三重矛盾,与&quot;堆卡&quot;的边界</a><a href="#s5">1.5 [进阶] 定量视角:Roofline 模型</a><a href="#s6">1.6 小结:三大杠杆与全书地图</a><a href="#s7">动手:验证&quot;两种形态&quot;与 KV 线性生长</a><a href="#s8">章末自测</a><a href="#s9">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 1 章 LLM 推理的本质:为什么 serving 和训练是两回事</h1>
+<blockquote>
+<p>难度 ★★ | 目标 ~25 页</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>解释同一个模型、同一次 forward,在 prefill 与 decode 下为何是两种完全不同的计算形态,并能用 Roofline 验证(1.5)</li>
+<li>解释 KV Cache 为什么不可避免,并能用公式 (1-1) 手算 KV 体积及其随 batch / 上下文的生长</li>
+<li>说清 GQA/MQA 对推理显存与 decode 速度的影响</li>
+<li>说出推理系统的&quot;三大杠杆&quot;(显存 / 计算 / 调度),并映射到后续章节</li>
+<li>解释为什么&quot;堆卡&quot;不能通用地解决推理问题</li>
+</ol>
+</blockquote>
+<blockquote>
+<p><strong>术语速查(本章首现词,详解在对应章)</strong>:<strong>TTFT</strong>(Time To First Token,请求到第一个 token 的时间,Ch2)/<strong>TPOT</strong>(Time Per Output Token,相邻输出 token 平均间隔,Ch2)/<strong>HBM</strong>(High Bandwidth Memory,GPU 片上高带宽显存,Ch10)/<strong>TP</strong>(Tensor Parallelism,节点内多卡切同一层权重,Ch15)/<strong>MFU</strong>(Model FLOPs Utilization,实际 FLOPs ÷ 峰值,Ch10 §10.2)。</p>
+</blockquote>
+<h2 id="s1">1.1 一次 forward:同一个模型,两种工作负载</h2>
+<p>以典型 decoder-only LLM 为例(取 Llama-3 70B 的规格):输入是长度 N 的 token 序列,hidden 维度 d=8192,L=80 层。每一层是两个 block:</p>
+<pre><code>x = x + Attention(RMSNorm(x))     # attention:QKV 投影 + QKᵀ/AV + 输出投影
+x = x + MLP(RMSNorm(x))           # 前馈:SwiGLU,三组 GEMM
+</code></pre>
+<p>两个 block 的计算都由 <strong>GEMM(矩阵乘矩阵)</strong> 主导。一次 forward 的总 FLOPs 可以按量级估计:</p>
+<blockquote>
+<p><strong>FLOPs ≈ 2 × P × N</strong>(P = 参数量,N = 本次 forward 的 token 数)</p>
+</blockquote>
+<p>注意这个近似只数了 GEMM 部分,没数 attention 里 QKᵀ 与 AV 的 O(L·N²·d) 项——短上下文下它可忽略,长上下文下它会成为主角(第 11、17 章展开)。</p>
+<p>现在到了本章的关键观察:<strong>同一个权重矩阵 W ∈ R^{d×d′},在两种场景下的&quot;用法形状&quot;完全不同</strong>:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Prefill(一次处理 N 个 prompt token)</th>
+<th>Decode(每步生成 1 个新 token)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>输入形状</td>
+<td>X ∈ R^{N×d},N 可达 10³~10⁵</td>
+<td>x ∈ R^d,一个向量</td>
+</tr>
+<tr>
+<td>GEMM 本质</td>
+<td>矩阵 × 矩阵</td>
+<td>矩阵 × 向量(GEMV)</td>
+</tr>
+<tr>
+<td>W 从 HBM 读出</td>
+<td><strong>1 次</strong>,摊到 N 个 token 上</td>
+<td><strong>每一步都要全量读一遍</strong></td>
+</tr>
+<tr>
+<td>算术强度(AI)</td>
+<td>O(N),数百到数千</td>
+<td>≈ 1 FLOP/byte</td>
+</tr>
+</tbody></table>
+<p>算术强度(arithmetic intensity,单位 FLOP/byte,即每从 HBM 读 1 字节做的浮点运算数)是 Roofline 模型的核心概念,1.5 节定量展开。先用手算感受一下:</p>
+<p><strong>例 1-1  7B 模型,H100 SXM(HBM3 80GB,带宽 ≈ 3.35TB/s,FP16 稠密 ≈ 989 TFLOPS)</strong></p>
+<ul>
+<li><strong>Decode,batch=1</strong>:权重 ≈ 7B × 2B = 14GB,每步都要完整读一遍。单步时间下界 ≈ 14GB ÷ 3.35TB/s ≈ <strong>4.2ms</strong>,即理论上限 ~230 tokens/s。实测经验 [估算] 7B 在 H100 上 batch=1 的 TPOT 通常 ~6-10ms——多出来的部分是 attention 的 KV 读取、激活、采样等开销——但结论不变:<strong>下界由 HBM 带宽决定,与算力无关</strong>。</li>
+<li><strong>Prefill 2048 tokens</strong>:FLOPs ≈ 2 × 7×10⁹ × 2048 ≈ 2.9×10¹³,按 H100 峰值 ≈ <strong>30ms</strong>。2048 个 token 用 30ms,折合 ~100,000 tokens/s。</li>
+<li>对比:prefill 的每 token 成本约为 decode 的 <strong>~1/285(≈1/300)</strong>(30ms/2048 token vs 4.2ms/token,同批 batch=1 口径)。同一个模型,一个&quot;算力受限&quot;,一个&quot;带宽受限&quot;。</li>
+</ul>
+<blockquote>
+<p><strong>踩坑框:把上表读成&quot;prefill 又快又便宜&quot;</strong>
+新手常从上表得出&quot;prefill 不重要&quot;。错:prefill 受算力限制,长上下文(10⁴~10⁵ token)会把 TTFT 推到秒级甚至分钟级——Chunked Prefill(第 6 章)、Context Parallelism(第 17 章)、P/D 分离(第 9 章)全是为它服务的。&quot;每 token 便宜&quot;只在 batch=1 且上下文不长时成立。</p>
+</blockquote>
+<p>这张&quot;两种形态&quot;的图是后面几乎全部优化的根:<strong>面向 prefill 的手段(FA3、FP8、分块、CP)与面向 decode 的手段(batching、量化、KV 压缩、投机解码)作用于两个不同的物理瓶颈,用错场景基本无效</strong>。</p>
+<h2 id="s2">1.2 KV Cache 为什么是必然:用显存换计算</h2>
+<p>生成是自回归的:第 t 步生成 token t+1 时,必须 condition 于前面全部 t 个 token。attention 需要历史每个 token 的 K 和 V——<strong>不缓存,就只能重算</strong>。</p>
+<p>算一下&quot;不缓存&quot;的代价:第 i 步要对 i 个历史 token 重算 K/V 并做 attention,N 步总计算是 Σ O(i) 的平方量级,总复杂度到 <strong>O(N³·d)</strong> 量级。KV Cache 把它变成:prefill 阶段一次性算好全部 K/V 写入 HBM,之后每步 decode 只做&quot;新 token 的 q × 历史 K/V&quot;,O(N·L·d);总计算降为 O(N²·L·d)——<strong>少了 N 的一个量级,N² 项消失</strong>。对在线推理这不是优化,是必需品。</p>
+<p>代价是显存。每层、每个 token 存一份 K 和一份 V:</p>
+<blockquote>
+<p><strong>(1-1)  KV / token = 2 × L × h_kv × d_head × bytes</strong></p>
+<p>2 = K 和 V 两份;h_kv = KV head 数;d_head = 每 head 维度;bytes = FP16/BF16 取 2,FP8 取 1</p>
+</blockquote>
+<p><strong>例 1-2  Llama-3 70B(L=80,h_kv=8,d_head=128,BF16)</strong></p>
+<p>KV/token = 2 × 80 × 8 × 128 × 2B = <strong>320KB</strong></p>
+<p>即每个请求:8K 上下文 ≈ 2.5GB,32K ≈ 10GB。128 个并发 32K 请求 ≈ 1.3TB KV——直接超过任何单机。第 3 章会用这个公式反推&quot;要买多少卡&quot;,第 5 章讲怎么分页管理,第 8 章讲怎么减半(FP8 KV)。</p>
+<p>注意一个关键区别:<strong>KV 不能&quot;免费重算&quot;</strong>。历史每个 token 的 K/V 都要被新 token attend 到,重算是真实计算(唯一的例外是第 6 章的抢占 recompute 策略,而它的代价正是我们刚算的 O(N²) 重放)。这是 KV 与训练侧 activation checkpointing 的本质区别:后者重算的是&quot;中间激活&quot;,且可以整段重放;前者重算的是&quot;对每个历史 token 的全部线性层&quot;,在线场景下几乎不可承受。</p>
+<h2 id="s3">1.3 GQA / MQA:模型侧的第一道 KV 优化</h2>
+<p>KV 体积正比于 h_kv,而最小化 h_kv 的第一手段在<strong>模型训练侧</strong>:</p>
+<ul>
+<li><strong>MHA</strong>(标准 multi-head attention):每个 q head 一份 K/V,h_kv = h_q</li>
+<li><strong>GQA</strong>(grouped-query):一组 q head 共享一份 K/V。Llama-3 70B:h_q=64、h_kv=8 → <strong>KV 体积是 MHA 的 1/8</strong></li>
+<li><strong>MQA</strong>:所有 q head 共享一份 K/V,h_kv=1,KV 最小,但质量损失相对更大</li>
+</ul>
+<p>两点强调:</p>
+<ol>
+<li>GQA/MQA 是<strong>模型侧的决策</strong>,serving 框架无法事后给一个 MHA 模型&quot;省 KV&quot;。框架能做的只有 (1-1) 之后的后处理:量化、选择性保留、offload(第 5、8 章)。这也是&quot;模型架构&quot;会出现在部署书里的原因——<strong>它决定了优化空间的地板</strong>。</li>
+<li>decode 阶段读 KV 是 HBM 流量的大头。batch 小、上下文长时,KV 流量可以与权重流量相当甚至超过。所以 GQA 除了省显存,还<strong>直接加速 decode</strong>——这是 70B 级模型几乎全用上 GQA 的原因,也是例 1-2 里 h_kv=8 而不是 64 的原因。</li>
+</ol>
+<h2 id="s4">1.4 为什么推理&quot;难&quot;:三重矛盾,与&quot;堆卡&quot;的边界</h2>
+<p>把 1.1-1.3 放在一起,推理系统的困难可以浓缩成<strong>三重矛盾</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>矛盾</th>
+<th>内容</th>
+<th>典型症状</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>显存 × 并发</td>
+<td>KV 随 batch × 上下文线性增长,上限由显存决定</td>
+<td>拒绝请求、OOM、上下文被截断</td>
+</tr>
+<tr>
+<td>算力 × 延迟</td>
+<td>长 prefill 是算力活,短 decode 是带宽活,两者资源画像冲突</td>
+<td>TTFT 高、TPOT 尖刺</td>
+</tr>
+<tr>
+<td>吞吐 × 尾延迟</td>
+<td>提高 batch 吞吐涨,但抢占、长 prefill、通信抖动制造长尾</td>
+<td>p99 远差于 p50</td>
+</tr>
+</tbody></table>
+<p><strong>为什么&quot;堆卡&quot;不能通用地解决</strong>(面试常追问,至少给三条):</p>
+<ol>
+<li><strong>TP 有通信上限</strong>:每层 2 次 all-reduce,规模一大,通信延迟 × 层数吃掉收益,TP 基本被锁在节点内 NVLink 域内(第 14、15 章定量)。</li>
+<li><strong>KV 不能简单&quot;分卡放&quot;</strong>:一个请求的 attention 需要它完整的 KV;真正切序列的是 CP,而 CP 引入自己的通信(第 17 章)。MoE 的专家通信又是另一种模式(第 16 章)。</li>
+<li><strong>堆卡不解决长尾与稳定性</strong>:p99 尖刺来自抢占、热 expert、通信 straggler 等调度/系统事件,加副本只抬容量,不降尾(第 21、22 章)。</li>
+</ol>
+<p>所以,推理优化真正做的是:<strong>在固定资源上把三个杠杆拧到极限</strong>——</p>
+<ul>
+<li><strong>显存杠杆</strong>:管好 KV(PagedAttention、前缀缓存、量化、offload)→ 第 3、5、8 章</li>
+<li><strong>计算杠杆</strong>:把每 FLOP 变快(FlashAttention、FP8/FP4、kernel 融合、MoE 算子)→ 第 8、11、12、13 章</li>
+<li><strong>调度杠杆</strong>:决定&quot;算什么、按什么顺序、怎么组 batch&quot;(continuous batching、chunked prefill、抢占、投机解码、P/D 分离)→ 第 6、7、9 章</li>
+</ul>
+<p>(还有第四个维度——<strong>分布式</strong>:TP/EP/PP/CP 决定上面三个杠杆如何在多卡多机上摆放,见 Part IV。)</p>
+<h2 id="s5">1.5 [进阶] 定量视角:Roofline 模型</h2>
+<p>把&quot;算力受限 / 带宽受限&quot;说精确,需要两个量:</p>
+<ul>
+<li><strong>算术强度</strong> AI = FLOPs / 读取的字节数(FLOP/byte)</li>
+<li><strong>机器的 ridge point</strong> = 峰值 FLOPS ÷ 峰值 HBM 带宽</li>
+</ul>
+<p>H100(FP16):989 TFLOPS ÷ 3.35 TB/s ≈ <strong>295 FLOP/byte</strong>。含义:</p>
+<ul>
+<li><strong>AI &lt; 295</strong>(memory-bound):实际 FLOPS ≈ AI × 带宽。提升手段是<strong>抬高 AI</strong>(加大 batch、量化减小权重体积)或减少字节数(压缩 KV)。</li>
+<li><strong>AI &gt; 295</strong>(compute-bound):性能 ≈ 峰值 FLOPS × MFU。提升手段是更高效的 kernel(FA3)、更低精度算力(FP8 翻倍)。</li>
+</ul>
+<p>套用到 1.1 的两种形态:</p>
+<ul>
+<li><strong>Decode(GEMV)</strong>:每读 2 字节权重做 2 次浮点 → <strong>AI ≈ 1</strong>,深度 memory-bound。这就是&quot;batching、量化、KV 压缩对 decode 有效&quot;的数学根据。</li>
+<li><strong>Prefill(N 个 token 共享一次权重读取)</strong>:FLOPs ≈ 2PN,权重读 ≈ 2P(BF16)→ <strong>AI ≈ N</strong>。N=1024 时 AI≈1000 » 295 → compute-bound。</li>
+<li><strong>交叉点</strong>:N ≈ 295 → <strong>N ≈ 300</strong>。即&quot;batch × 上下文&quot;要到数百量级,GPU 才从带宽受限翻到算力受限。</li>
+</ul>
+<blockquote>
+<p><strong>这是 continuous batching 的定量根据</strong>(第 6 章的开场):提高 batch 不是&quot;多排队&quot;,而是把 decode 的 AI 从 1 抬到上百,理论上把 decode 吞吐抬高近两个量级(直到被 KV 显存和调度事件限制)。</p>
+</blockquote>
+<blockquote>
+<p><strong>精度声明</strong>:以上是量级估计,未计 KV 读取、attention 的 N² 项与 MFU(&lt;100%)。目的是建立&quot;量级感&quot;,不能当部署参数用——部署级数字一律实测(第 2 章)。</p>
+</blockquote>
+<h2 id="s6">1.6 小结:三大杠杆与全书地图</h2>
+<table>
+<thead>
+<tr>
+<th>杠杆</th>
+<th>物理瓶颈</th>
+<th>代表技术</th>
+<th>章节</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>显存</td>
+<td>HBM 容量</td>
+<td>PagedAttention、前缀缓存、FP8 KV、offload</td>
+<td>3、5、8、21</td>
+</tr>
+<tr>
+<td>计算</td>
+<td>FLOPS / 带宽</td>
+<td>FA3、FP8/FP4、kernel 融合、MoE 算子</td>
+<td>10-13</td>
+</tr>
+<tr>
+<td>调度</td>
+<td>时间片分配</td>
+<td>Continuous Batching、Chunked Prefill、投机解码、P/D 分离</td>
+<td>6、7、9</td>
+</tr>
+<tr>
+<td>分布式</td>
+<td>通信</td>
+<td>TP/EP/PP/CP、NCCL、拓扑</td>
+<td>14-19</td>
+</tr>
+<tr>
+<td>闭环</td>
+<td>从指标到落地</td>
+<td>性能分析、OOM、长尾、生产部署</td>
+<td>20-23、25-27</td>
+</tr>
+</tbody></table>
+<p>记住本章的一句话:<strong>prefill 是算力的活,decode 是带宽的活,调度是时间的活,分布式是通信的活;混着做,基本无效。</strong></p>
+<h2 id="s7">动手:验证&quot;两种形态&quot;与 KV 线性生长</h2>
+<blockquote>
+<p>环境:单卡(≥24GB)即可;7B 级模型;vLLM(安装见第 24 章)</p>
+</blockquote>
+<p><strong>实验 1.1(30 分钟)</strong></p>
+<ol>
+<li><strong>decode 恒速性</strong>:固定 512-token prompt,分别生成 32 / 128 / 512 / 2048 个输出 token,记录 TTFT 与 TPOT。预期:TTFT 基本不变,单步耗时基本恒定(memory-bound 区间内),吞吐 ≈ 1 / TPOT。</li>
+<li><strong>prefill 增长</strong>:用 256 / 2K / 8K token 的 prompt(固定输出 32),记录 TTFT。预期:短上下文下 TTFT 近似随 prompt 线性增长(GEMM 主导)。</li>
+<li><strong>batch 抬 AI</strong>(可选,需压测工具,见第 24 章):并发 1 vs 16 个短请求,比较单 token 耗时与总吞吐。预期:单 token 耗时略升,总吞吐接近 ×16(带宽被摊薄)——1.5 节交叉点的直接观测。</li>
+</ol>
+<p>记录模板(每行一次运行,重复 3 次取均值):硬件 / 模型 / 框架版本 / 参数 / prompt 长度 / 输出长度 / 并发 / TTFT / TPOT / 吞吐。</p>
+<p><strong>交付物</strong>:一页&quot;两种形态验证&quot;报告——它是第 25 章调优实验的第一块砖,也是面试里&quot;你做过的第一个推理实验&quot;的标准答案。</p>
+<h2 id="s8">章末自测</h2>
+<ol>
+<li>为什么 prefill 是 compute-bound、decode 是 memory-bound?用 Roofline 验证:70B 模型在 H100 上,decode 的 batch × 上下文达到多少才翻成 compute-bound?</li>
+<li>decode 一步的算术强度约为多少?batching 如何改变它?这与&quot;continuous batching 的收益&quot;在量级上是什么关系?</li>
+<li>KV Cache 省了什么、花什么?Llama-3 70B 开 GQA 后 KV 是 MHA 的几分之一?</li>
+<li>给出至少两条&quot;堆卡不能通用地解决推理&quot;的理由,并各配一个对应的章节技术。</li>
+<li>三大杠杆各给一个代表技术,并说明它拧的是哪个物理瓶颈。</li>
+</ol>
+<blockquote>
+<p>自测答案见第 28 章 A 类(基础题)对应条目;模型答案按&quot;3 分钟版 / 10 分钟版&quot;分级。</p>
+</blockquote>
+<h2 id="s9">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-A01~A08:&quot;为什么 decode 是 memory-bound?怎么验证?&quot;&quot;KV Cache 为什么不能重算?&quot;&quot;70B + 32K 上下文 KV 多大?&quot;(最后一题结合第 3 章公式现场手算)</li>
+<li>支撑 Ch29 案例 1(100B+ MoE 生产级 serving):需求分解的开场白就是&quot;两种形态 + 三重矛盾&quot;。</li>
+</ul>
+<footer><a href="./">全书目录</a><a href="ch2.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

@@ -1,0 +1,204 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>公式速查 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="30"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">A.1 编号公式</a><a href="#s2">A.2 常用辅助公式(未编号,正文引用)</a><a href="#s3">A.3 常代参数(70B GQA 示例,FP16)</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="30"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>附录 A:公式速查</h1>
+<blockquote>
+<p>全书编号公式汇总(编号与正文一致;Ch3 中 (3-1) 在&quot;权重&quot;与&quot;KV/token&quot;两处沿用,以上下文为准)。
+用法:Ch29 案例的&quot;容量估算&quot;段全部从这里出发。<strong>先套公式,再填参数,最后标 [假设]/[实测]。</strong></p>
+</blockquote>
+<h2 id="s1">A.1 编号公式</h2>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>公式</th>
+<th>含义</th>
+<th>出处</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>(1-1)/(3-1)</td>
+<td>KV/token = 2 × L × h_kv × d_head × bytes</td>
+<td>每 token KV 显存(全模型口径)</td>
+<td>Ch1/Ch3</td>
+</tr>
+<tr>
+<td>(3-1)</td>
+<td>权重字节 = P_total × bytes</td>
+<td>权重显存</td>
+<td>Ch3</td>
+</tr>
+<tr>
+<td>(3-2)</td>
+<td>单请求 KV = (KV/token) × n_ctx</td>
+<td>单请求 KV(n_ctx = prompt + 输出)</td>
+<td>Ch3</td>
+</tr>
+<tr>
+<td>(3-3)</td>
+<td>每卡可并发 = KV 池(每卡) ÷ 单请求每卡 KV</td>
+<td>并发上限(KV 口径,向下取整)</td>
+<td>Ch3</td>
+</tr>
+<tr>
+<td>(3-4)</td>
+<td>需求吞吐 = λ × L_out</td>
+<td>decode 需求(λ = req/s)</td>
+<td>Ch3</td>
+</tr>
+<tr>
+<td>(3-5)</td>
+<td>TP 组数 = ⌈需求吞吐 ÷ 单组 goodput⌉ × 余量(1.3~1.5);卡数 = 组数 × TP size</td>
+<td>容量 → 卡数</td>
+<td>Ch3</td>
+</tr>
+<tr>
+<td>(2-5)</td>
+<td>goodput = SLO 约束下的最大可持续输出 tokens/s</td>
+<td>生产目标函数</td>
+<td>Ch2</td>
+</tr>
+<tr>
+<td>(12-1)</td>
+<td>每步 CPU 发射开销 ≈ N_kernel × t_launch(3-10μs/kernel)</td>
+<td>launch 开销(小 batch 瓶颈)</td>
+<td>Ch12</td>
+</tr>
+<tr>
+<td>(13-1)</td>
+<td>all-to-all 总发送量 ≈ batch × seq × topk × hidden × bytes</td>
+<td>EP 每层通信量</td>
+<td>Ch13</td>
+</tr>
+<tr>
+<td>(14-1)</td>
+<td>单次 all-reduce 消息 ≈ bs × seq × hidden × bytes;每层 2 次</td>
+<td>TP 通信量</td>
+<td>Ch14</td>
+</tr>
+<tr>
+<td>(14-2)</td>
+<td>每 PP 边界 ≈ micro_bs × hidden × bytes;每步 ≈ (stages−1) × 该消息</td>
+<td>PP 通信量</td>
+<td>Ch14</td>
+</tr>
+<tr>
+<td>(H-1)</td>
+<td>P_k = S + Σ_{i≤k}(Δ_i + R_i);naive 账 = Σ_k P_k,缓存命中账 ≈ Σ 增量;η = 1 − 命中账/naive 账</td>
+<td>agent 多轮会话的累积 prompt 与前缀缓存节省率</td>
+<td>附录 H §H.1.2</td>
+</tr>
+<tr>
+<td>(H-2)</td>
+<td>TTFT_k ≈ t_queue + (P_k 冷 / 增量 热) ÷ r_prefill</td>
+<td>会话单轮 TTFT 模型(冷/热 TTFT 比 = 前缀缓存生效代理)</td>
+<td>附录 H §H.2.1</td>
+</tr>
+<tr>
+<td>(H-3)</td>
+<td>KV/seq = 2 × L × H_kv × d_h × T × b(70B GQA FP16:320KB/token,64K → ~20GiB)</td>
+<td>RL 长 CoT 的单序列 KV 与并发上限</td>
+<td>附录 H §H.4.2</td>
+</tr>
+<tr>
+<td>(H-4)</td>
+<td>t_sync ≈ W_bytes ÷ b_load(70B FP16 140GB ÷ NVMe 3GB/s ≈ 47s;节点内 NCCL &lt;0.3s)</td>
+<td>权重同步开销(epoch 边界的固定税)</td>
+<td>附录 H §H.4.3</td>
+</tr>
+<tr>
+<td>(H-5)</td>
+<td>E[尝试] = (1 − p^n)/(1 − p)(p=0.7,n=5 → 2.77)</td>
+<td>自我改进循环的负载乘数(m 后的 λ′)</td>
+<td>附录 H §H.3.1</td>
+</tr>
+<tr>
+<td>(H-6)</td>
+<td>Aᵢ = (rᵢ − mean(r)) / σ(r)，σ &gt; 0</td>
+<td>GRPO 组内奖励转优势；零方差组无奖励驱动梯度</td>
+<td>附录 H §H.4.7</td>
+</tr>
+<tr>
+<td>(H-7)</td>
+<td>Jᵢₜ = min(ρᵢₜ × Aᵢ, clip(ρᵢₜ, 1−ε, 1+ε) × Aᵢ)</td>
+<td>GRPO 裁剪目标；ρ 为当前策略与旧策略对同一采样 token 的概率比</td>
+<td>附录 H §H.4.7</td>
+</tr>
+</tbody></table>
+<h2 id="s2">A.2 常用辅助公式(未编号,正文引用)</h2>
+<table>
+<thead>
+<tr>
+<th>公式</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Roofline:time = max(FLOPs / peak_FLOPS, bytes / peak_BW);AI = FLOPs / bytes;ridge = 峰值算力 / 带宽</td>
+<td>Ch1/Ch10 判定 memory/compute-bound</td>
+</tr>
+<tr>
+<td>prefill FLOPs ≈ 2 × P_active × N_tokens(MoE 用激活参数)</td>
+<td>Ch1/Ch17 prefill 时间账</td>
+</tr>
+<tr>
+<td>投机解码净加速 = (1+L)/(1+γ·c_d),L = α(1−α^γ)/(1−α) = 每轮期望接受数(c_d = draft 单 token 成本比;速算上限式 (1+γα)/(1+γ·c_d))</td>
+<td>Ch7</td>
+</tr>
+<tr>
+<td>ring all-reduce busbw 系数 = 2(N−1)/N(N=8 → 0.875 × 链路带宽)</td>
+<td>Ch18 nccl-tests 判读</td>
+</tr>
+<tr>
+<td>KV 传输时间 ≈ KV/请求 ÷ 单链带宽;多链并行 ÷ 链数(GDR zero-copy 前提)</td>
+<td>Ch9</td>
+</tr>
+<tr>
+<td>$/M token = (卡数 × $/卡时) ÷ (实测 goodput tok/时 ÷ 10⁶) = 卡数 × $/卡时 × 278 ÷ goodput(tok/s)(278 = 10⁶/3600)</td>
+<td>Ch19</td>
+</tr>
+<tr>
+<td>TP 下每卡 KV = (KV/token) × (h_kv/tp)(kv head 复制时按 max(1, h_kv/tp) 修正)</td>
+<td>Ch3/Ch15</td>
+</tr>
+<tr>
+<td>CP×TP 下每卡 KV = KV 总量 ÷ (TP × CP)</td>
+<td>Ch17</td>
+</tr>
+<tr>
+<td>热 expert 步放大 ≈ 1 + 0.4×(M_e 偏斜比 − 1)(MoE GEMM 占 decode 步 ~40%,量级)</td>
+<td>Ch13/Ch29 案例 8</td>
+</tr>
+<tr>
+<td>N+1 规则:N = ⌈D/(0.8C)⌉ + 1(C = 单副本容量,D = 峰值需求)</td>
+<td>Ch19/Ch29 案例 9</td>
+</tr>
+</tbody></table>
+<h2 id="s3">A.3 常代参数(70B GQA 示例,FP16)</h2>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>L / h_kv / d_head</td>
+<td>80 / 8 / 128</td>
+</tr>
+<tr>
+<td>KV/token(全模型)</td>
+<td>2×80×8×128×2B = 320KB;TP8 → 40KB/卡</td>
+</tr>
+<tr>
+<td>权重</td>
+<td>140GB(FP16)/ 70GB(FP8)</td>
+</tr>
+<tr>
+<td>8K 请求 KV</td>
+<td>2.56GB(全模型)/ 0.32GB/卡(TP8)</td>
+</tr>
+<tr>
+<td>每步 decode 步时(TP8,量级)</td>
+<td>~6-8ms(Ch15 §15.2 下界 + [估算] 典型值)</td>
+</tr>
+</tbody></table>
+<p>硬件常量见附录 B;235B MoE / 671B MLA 的参数见 Ch29 案例 1/3 的需求段。</p>
+<footer><a href="ch30.html">上一篇</a><a href="appB.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

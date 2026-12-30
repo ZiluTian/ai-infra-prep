@@ -1,0 +1,162 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Continuous Batching 与调度器 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="5"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">6.1 Batching 的三级跳</a><a href="#s2">6.2 vLLM v1 调度器剖析(源码级)</a><a href="#s3">6.3 Chunked Prefill:长 prefill 不再卡住 decode</a><a href="#s4">6.4 调度策略:FCFS 之外</a><a href="#s5">6.5 [进阶] 集群级调度</a><a href="#s6">动手:Chunked Prefill A/B</a><a href="#s7">章末自测</a><a href="#s8">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="5"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 6 章 Continuous Batching 与调度器</h1>
+<blockquote>
+<p>难度 ★★★★ | 目标 ~30 页 | 前置:Ch4</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>对比 static / dynamic / continuous batching,说清 iteration 级调度为什么是甜蜜点</li>
+<li>读懂 vLLM v1 调度器的每步决策(token 预算、waiting/running、抢占),能写出伪代码</li>
+<li>解释 Chunked Prefill 解决的问题、chunk size 的权衡曲线,以及 vLLM/SGLang 的配置入口</li>
+<li>说出 FCFS 之外的调度策略(priority/fair/deadline-aware)及适用场景</li>
+<li>[进阶]做集群级调度决策:P/D 一体 vs 分离、DP attention、全局队列</li>
+</ol>
+<p><strong>定位</strong>:第 5 章管&quot;KV 存哪&quot;,本章管&quot;KV 什么时候算、按什么顺序算&quot;。调度器是推理引擎的心脏——TTFT/TPOT 的每一个尖刺,追到底都是调度决策。</p>
+</blockquote>
+<h2 id="s1">6.1 Batching 的三级跳</h2>
+<p><strong>Static batching</strong>(最早):请求凑满一个 batch 才开始,全 batch 跑完最长者才返回。</p>
+<pre><code>req A(输出 300)  |████████████████████████████|
+req B(输出 20)   |██|___________________________|  ← B 结束后 GPU 在等 A
+</code></pre>
+<p>GPU 大量空转,尾部长请求拖累所有人。</p>
+<p><strong>Dynamic batching</strong>:batch 边界插入新请求,但 batch 内仍&quot;共进退&quot;(等最长)。改善有限。</p>
+<p><strong>Continuous batching</strong>(iteration 级,Orca 提出,vLLM/SGLang/TRT-LLM 全部实现):</p>
+<pre><code>iteration 1:  A B C
+iteration 2:  A B C D      ← B 结束了,同一步 D 进来
+iteration 3:  A C D E
+</code></pre>
+<ul>
+<li>每个 decode step(每请求 1 token)就是一个调度机会:结束的让位、新到的进场</li>
+<li>为什么是 iteration 粒度而不是 token 级更细:GPU 一次 forward 天然处理一个 batch,step 间插入是零结构成本的;&quot;更细&quot;没有收益(CUDA 图/张量组装以 step 为单位)</li>
+<li><strong>定量意义(接 Ch1 §1.5)</strong>:continuous batching 让 decode 的 batch 长期维持在&quot;显存允许的最大并发&quot; → 算术强度从 1 抬到数百 → decode 吞吐提升近两个量级(直到 KV 显存与调度事件限制)</li>
+</ul>
+<h2 id="s2">6.2 vLLM v1 调度器剖析(源码级)</h2>
+<p>v0 时代调度逻辑散在 handler 里;v1 把调度收敛到 <code>vllm/v1/core/sched/scheduler.py</code> 的 <code>schedule()</code>——每次 GPU forward 之前调用一次。简化伪代码:</p>
+<pre><code class="language-python"># vllm/v1/core/sched/scheduler.py(简化;实际约千行,含多模态/LoRA/抢占策略等分支)
+def schedule(self) -&gt; SchedulerOutput:
+    budget = TokenBudget(self.max_num_batched_tokens)   # ① 总阀门(默认 2048,v0.32.0)
+    running, waiting = self.running, deque(self.waiting)
+    scheduled_prefill, preempted = [], []
+
+    # —— 1) 先保 decode:running 里每请求 1 token ——
+    for req in running:
+        if not budget.can_take(1):
+            break
+        if not self.kv_cache_manager.try_allocate(req, 1):
+            self.preempt(req)                           # ② KV 不够 → 抢占
+            preempted.append(req)                       #   recompute 或 swap,见下
+            continue
+        budget.take(1)
+
+    # —— 2) 再放 waiting:整段 prefill 或一个 chunk ——
+    while waiting and budget.remaining &gt; 0:
+        req = waiting[0]
+        n = min(req.num_uncomputed_tokens, budget.remaining)   # ③ chunked prefill 入口
+        if self.kv_cache_manager.try_allocate(req, n):
+            waiting.popleft()
+            budget.take(n)
+            scheduled_prefill.append((req, n))
+        else:
+            break                                       # 池满,等下一 iteration
+
+    return SchedulerOutput(decode=running, prefill=scheduled_prefill,
+                           preempted=preempted)
+</code></pre>
+<p>四个设计点:</p>
+<p><strong>① token 预算(<code>max_num_batched_tokens</code>,默认 2048)是 v1 的总阀门</strong>。prefill chunk 与 decode token 共享这一份预算,它同时决定:每步 prefill 能吃多长(= chunk 上限)、同时能 decode 多少请求。<strong>这一个参数就是 TTFT/TPOT 权衡曲线的主旋钮</strong>(6.3 展开)。</p>
+<p><strong>② 抢占:recompute vs swap</strong>。KV 池满、新请求要进、decode 保不住时:</p>
+<table>
+<thead>
+<tr>
+<th>策略</th>
+<th>动作</th>
+<th>代价</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>recompute</td>
+<td>丢 KV,请求回 waiting,下次重新 prefill</td>
+<td>O(N²) 重算(Ch1 §1.2)</td>
+<td>上下文短、CPU 带宽贵、请求&quot;年轻&quot;</td>
+</tr>
+<tr>
+<td>swap</td>
+<td>KV 换出到 CPU DRAM,恢复时换回</td>
+<td>KV 体积 / DRAM 带宽(32K 请求 ~10GB ÷ 50GB/s ≈ 200ms)</td>
+<td>上下文长、重算太贵</td>
+</tr>
+</tbody></table>
+<p>vLLM 默认优先 recompute(实现简单、无 CPU 带宽抖动);SGLang 两者都支持。<strong>抢占 = 容量超售的代价函数</strong>:池可以&quot;看起来&quot;比实际大,但每次超售都记在 p99 上(Ch22)。</p>
+<p><strong>③ chunked prefill 的入口就是 <code>n = min(剩余, 预算)</code></strong>——长 prompt 不再&quot;一口气 prefill&quot;,而是按预算切片(6.3)。</p>
+<p><strong>④ 调度器只产&quot;计划&quot;,不碰张量</strong>:输出是 (请求, token 数, block 映射);张量组装在 ModelRunner(Ch4 §4.1 ③)。这个边界让&quot;异步调度&quot;(GPU 跑第 n 步时 CPU 排第 n+1 步)成为可能。</p>
+<h2 id="s3">6.3 Chunked Prefill:长 prefill 不再卡住 decode</h2>
+<p><strong>问题(head-of-line blocking)</strong>:没有 chunking 时,一条 32K 长 prompt 的 prefill 占满整个 forward(数百 ms 到秒级),期间所有 decode 请求停住 → <strong>每个在跑请求的 ITL 出现一个与自身无关的尖刺</strong>。这是&quot;TTFT 尚可、TPOT p99 爆炸&quot;的典型来源。</p>
+<p><strong>方案</strong>:prefill 切 chunk,与 decode 混在同一 forward:</p>
+<pre><code>iteration k:   [long-prefill chunk 2048] + [decode × 128]
+iteration k+1: [long-prefill chunk 2048] + [decode × 130]
+...
+</code></pre>
+<ul>
+<li>长请求的 TTFT 变慢(被切片摊开),但<strong>全体 decode 的 TPOT 保持平稳</strong>——用&quot;长请求的 TTFT&quot;换&quot;所有人的 TPOT&quot;,这是绝大多数在线场景的正确交易</li>
+<li>vLLM v1:chunked prefill 是默认行为,chunk 上限 = <code>max_num_batched_tokens</code>(默认 2048;常用 4096/8192/16384;<code>--no-enable-chunked-prefill</code> 可退回整段 prefill 的 v0 语义)</li>
+<li>SGLang:<code>--chunked-prefill-size</code>(如 8192),且 prefill/decode 预算分离更细</li>
+</ul>
+<p><strong>chunk size 的权衡曲线(定量直觉)</strong>:</p>
+<pre><code>chunk 太小(512):  prefill 效率低(小 GEMM,AI 不够,Ch1 §1.5 交叉点 N≈150 之上
+                  才 compute-bound),长请求 TTFT 进一步拉长
+chunk 太大(16K+): decode 每步等待变长 → TPOT 尖刺回归(只是变小变稀疏)
+常用值 8192:     prefill 足够 compute-bound,单步 decode 等待 &lt; 10ms 量级
+ (v0.32.0 默认 2048,偏保护 TPOT;按负载在 4096~16384 间调)
+</code></pre>
+<p><strong>配置建议(先测后定)</strong>:短输出聊天场景用默认 2048 或更小(保 TPOT),长文档 RAG 调大(8192~16384,保 TTFT),再用 Ch2 的 goodput 曲线验证 knee 点位置。</p>
+<blockquote>
+<p><strong>案例框(合成,数字示意):一条 128K prompt 的两种命运</strong>
+无 chunking:prefill 占 ~9s,期间 200 个并发 decode 请求全部停摆 → p99 ITL +9s。
+chunked(8192):128K 切成 16 步,每步 decode 等待 ~50ms → p99 ITL +50ms,该长请求 TTFT +9s(可接受:它是唯一的新请求)。
+结论:chunked prefill 是&quot;把尖刺从 p99 摊到长请求自己的 TTFT 上&quot;——<strong>调度优化的本质是&quot;谁为事件买单&quot;的决策</strong>。</p>
+</blockquote>
+<h2 id="s4">6.4 调度策略:FCFS 之外</h2>
+<ul>
+<li><strong>FCFS</strong>(vLLM 默认):公平、可预期;对&quot;所有请求同 SLO&quot;足够</li>
+<li><strong>priority</strong>:显式优先级字段(如付费等级);注意优先级反转风险(高优先级长 prefill 反复挤占 → 低优先级饿死,需配额)</li>
+<li><strong>fair(份额制)</strong>:多租户按权重分 batch 份额(Ch23 多租户)</li>
+<li><strong>deadline-aware(EDF/LLF)</strong>:每请求带 deadline,按剩余 slack 排序(Ch22 SLO 工程的核心工具);在线推理里通常退化为&quot;长请求优先切 chunk&quot;</li>
+</ul>
+<p>SGLang 的补充:调度器同时管&quot;prefill 预算 + running batch 上限&quot;,并做 <strong>cache-aware 调度</strong>(多副本时把请求路由到前缀命中的副本,Ch19 全局路由的引擎内版本)。
+TRT-LLM:in-flight batching + <code>max_batch_size</code>,策略面较窄(编译式,Ch4 §4.4)。</p>
+<h2 id="s5">6.5 [进阶] 集群级调度</h2>
+<p><strong>P/D 一体 vs 分离</strong>(本章与 Ch9 的决策点):</p>
+<pre><code>一体:chunked prefill 已在&quot;步&quot;内解决大部分冲突
+     → 负载特征:短上下文、中低并发、TTFT 不敏感
+分离:prefill 与 decode 资源池独立,互不干扰
+     → 负载特征:长上下文、高并发、TTFT 与 TPOT 都要 SLO
+判据:看 knee/saturation 间距(Ch2 §2.5)——knee ≪ saturation 且尖刺来自
+     prefill 混入,分离才有净收益;否则 KV 传输成本吃掉收益(Ch9 成本模型)
+</code></pre>
+<p><strong>DP attention</strong>:同一 TP 组内不同 GPU 组处理不同请求的 attention(权重共享、KV 独立),等效&quot;组内 DP&quot;——提高 decode 并发上限;与 P/D 分离正交。</p>
+<p><strong>全局队列</strong>:多副本下的请求路由(least-queued vs 前缀感知,Ch19 §3);引擎内调度(本章)与集群路由是两级调度,<strong>两级目标不一致时(局部最优 vs 全局 SLO)以全局 SLO 为准</strong>。</p>
+<h2 id="s6">动手:Chunked Prefill A/B</h2>
+<p><strong>实验 6.1(90 分钟,呼应 Ch2 负载 C 的变体)</strong>:</p>
+<pre><code class="language-bash"># v1 中 chunked prefill 默认开;v0.32.0 默认 max_num_batched_tokens = 2048
+#   组 1:--max-num-batched-tokens 2048(小 chunk,即当前默认)
+#   组 2:--max-num-batched-tokens 8192(中档)
+#   组 3:--max-num-batched-tokens 16384(大 chunk)
+#   (可选对照组:--no-enable-chunked-prefill,长 prefill 独占整步的 v0 语义)
+# 负载:50% 短请求(512 in/128 out)+ 10% 长请求(16K in/128 out),QPS=8
+# 指标:全体 TPOT p50/p99、长请求 TTFT、吞吐
+</code></pre>
+<p>预期:大 chunk → 长请求 TTFT 好、全体 TPOT p99 差;小 chunk → 反之;8192 居中。把三组数据画在一张图上,就是面试里&quot;chunk size 怎么选&quot;的完整证据链。</p>
+<p><strong>实验 6.2(读码)</strong>:在 vLLM <code>scheduler.py</code> 的 <code>schedule()</code> 打断点,注入一条长 prompt + 20 个短请求,观察:(a) 长 prompt 每步实际分到多少 token;(b) 池满时抢占发生在哪个请求、策略是 recompute 还是 swap。</p>
+<h2 id="s7">章末自测</h2>
+<ol>
+<li>static / dynamic / continuous 三种 batching 的区别?iteration 级为什么是甜蜜点?</li>
+<li>vLLM v1 的 <code>max_num_batched_tokens</code> 同时控制什么?为什么它是 TTFT/TPOT 权衡的主旋钮?</li>
+<li>抢占 recompute vs swap 的代价公式各是什么?什么场景选哪个?</li>
+<li>chunk size 太小/太大的各自代价?给&quot;短聊天 vs 长文档 RAG&quot;各推荐一档并说理由</li>
+<li>[进阶]给一个&quot;长上下文 + 高并发 + 双 SLO&quot;的集群,判断该不该 P/D 分离(引用 knee/saturation 判据)</li>
+</ol>
+<h2 id="s8">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-B19~B26:&quot;continuous batching 怎么调度?&quot;&quot;chunked prefill 的 chunk 怎么选?&quot;&quot;抢占 recompute vs swap?&quot;&quot;为什么 v1 用 token 预算统一 prefill/decode?&quot;</li>
+<li>Ch29 案例 2(低延迟 chat)的调度段、案例 5(P/D 分离)的决策段。</li>
+</ul>
+<footer><a href="ch5.html">上一篇</a><a href="ch7.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

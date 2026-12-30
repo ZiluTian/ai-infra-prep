@@ -1,0 +1,145 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>系统化性能分析 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="19"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">20.1 三层分析框架</a><a href="#s2">20.2 症状 → 原因库(案例驱动)</a><a href="#s3">20.3 工具链实操</a><a href="#s4">20.4 三个完整案例(症状 → 假设 → 证据 → 修复 → 回归)</a><a href="#s5">动手</a><a href="#s6">章末自测</a><a href="#s7">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="19"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 20 章 系统化性能分析</h1>
+<blockquote>
+<p>难度 ★★★★ | 目标 ~30 页 | 前置:Ch2、Ch10
+分层:20.1-20.2 [基础];20.3-20.4 [进阶]。</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>用 L1(宏观指标)→ L2(组件分段)→ L3(kernel)三层框架定位任意性能问题,并说清&quot;为什么禁止上来就抓 kernel&quot;</li>
+<li>用症状→原因库对 TTFT 高 / TPOT 高 / 吞吐低 / GPU util 低 给出候选原因清单</li>
+<li>熟练使用 vLLM 内置指标 + nsys + ncu + DCGM 的证据链</li>
+<li>完整复述三个案例(症状→假设→证据→修复→回归),形成自己的定位肌肉记忆</li>
+</ol>
+<p><strong>定位</strong>:本章是全书的&quot;诊断学&quot;。前 19 章的知识是&quot;病因库&quot;,本章是&quot;诊断流程&quot;。</p>
+</blockquote>
+<h2 id="s1">20.1 三层分析框架</h2>
+<pre><code>L1 宏观(分钟级,看指标时序): TTFT / TPOT / 吞吐 / GPU util / 队列深度,各取 p50 + p99
+   → 回答:&quot;什么变坏了?什么时候开始?影响面多大?&quot;
+L2 组件(小时级,看分段): 把时间拆到 排队 / prefill / decode / 通信 / 采样 / 调度
+   → 回答:&quot;哪个组件贡献了异常?&quot;
+L3 kernel(天级,抓 profile): nsys timeline + ncu(SOL / occupancy)+ DCGM(时钟/功耗)
+   → 回答:&quot;这个组件内部,时间花在哪个 kernel / 哪种等待?&quot;
+</code></pre>
+<p><strong>方法论(面试必背)</strong>:<strong>先 L1 定&quot;什么坏了&quot;,再 L2 定&quot;哪个组件&quot;,最后 L3 定&quot;为什么&quot;</strong>。上来就 nsys 抓 kernel 的三个问题:① 抓的位置可能根本不在异常路径上;② profile 本身有开销(扰动系统);③ kernel 级证据无法回答&quot;是不是排队问题&quot;这类系统级假设。<strong>L1/L2 的证据(指标时序)几乎零成本,L3 成本高——成本顺序就是分析顺序</strong>。</p>
+<p><strong>L2 分段怎么拿到</strong>:</p>
+<ul>
+<li>TTFT = 排队时间 + prefill 时间(网关入口时间戳 → 首 token 时间戳;vLLM/SGLang 的 per-request trace 直接给两段)</li>
+<li>TPOT = decode 步时 / batch + 步间 gap(调度器日志:每步 batch 构成、每步耗时)</li>
+<li>通信段:NCCL 时间戳 / nsys 里 all-reduce kernel 区间</li>
+<li>关键技巧:<strong>异常请求与正常请求的分段对比</strong>(同模型同负载下,p99 请求 vs p50 请求的组件时间差 = 异常来源)</li>
+</ul>
+<h2 id="s2">20.2 症状 → 原因库(案例驱动)</h2>
+<table>
+<thead>
+<tr>
+<th>症状</th>
+<th>候选原因(按先验概率排序)</th>
+<th>第一证据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>TTFT 高</strong></td>
+<td>① 排队(并发超容量)② 长 prefill(上下文长)③ chunked prefill 没开/太小 ④ 前缀冷(cache 命中率低)⑤ 路由把长请求送给了满载副本</td>
+<td>队列深度时序 + TTFT 与输入长度相关性</td>
+</tr>
+<tr>
+<td><strong>TPOT 高</strong></td>
+<td>① decode batch 太小(AI 低,Ch1)② launch 开销(graph 没开,Ch12)③ TP 过大跨机通信(Ch15)④ 通信 straggler / 热 expert(Ch16)⑤ 降频(clock throttle,DCGM)⑥ 抢占重算(Ch21)</td>
+<td>decode 步时直方图 + nsys gap 占比 + DCGM 时钟</td>
+</tr>
+<tr>
+<td><strong>吞吐低但延迟正常</strong></td>
+<td>① 显存碎片(KV pool 用不满,Ch5)② 抢占风暴(反复 recompute,Ch21)③ 负载结构(短请求多、合批差)④ 路由不均(副本间负载差 2×)</td>
+<td>KV 使用率 vs 名义容量 + 抢占计数 + 副本间请求数</td>
+</tr>
+<tr>
+<td><strong>GPU util 低</strong></td>
+<td>① CPU 瓶颈(tokenize / 调度 / 采样在 CPU,Ch6/Ch12)② 通信等待(RDMA 慢,Ch18)③ CUDA graph 没生效(动态 shape 逃逸出图)④ 负载本身就低(不是故障)⑤ 降频</td>
+<td>nsys gap 类型 + graph 捕获日志 + DCGM throttle</td>
+</tr>
+<tr>
+<td><strong>p99 尖刺(点状)</strong></td>
+<td>① 通信事件(单卡 NVLink 降级 / PFC 风暴)② 抢占发生 ③ 长 prefill 进入 ④ GC/调度停顿 ⑤ MoE 热 expert 步</td>
+<td>尖刺时刻与系统事件(日志)对齐</td>
+</tr>
+<tr>
+<td><strong>p99 慢性高(面状)</strong></td>
+<td>① 容量不够(系统性排队)② 负载结构不匹配(长上下文占比高)③ 架构错配(该 P/D 没 P/D)</td>
+<td>p99/p50 比值时序 + 负载构成统计</td>
+</tr>
+</tbody></table>
+<p><strong>用法</strong>:症状进库 → 按先验概率逐个排除(每个假设一条便宜的证据)→ 命中后进 L3 深挖。</p>
+<h2 id="s3">20.3 工具链实操</h2>
+<p><strong>vLLM / SGLang 内置指标(第一现场,零成本)</strong>:</p>
+<ul>
+<li><code>num_requests_waiting</code>(排队)、<code>num_requests_running</code>(decode batch)</li>
+<li><code>gpu_cache_usage</code>(KV pool 使用率,碎片问题的主指标)</li>
+<li>prefix cache 命中率(命中 = 省 prefill,Ch5)</li>
+<li>抢占计数(<code>num_preempted</code>):&gt; 0 持续出现 = 容量信号</li>
+<li>每请求 trace(<code>log_stats</code>):TTFT/ITL 分段</li>
+</ul>
+<p><strong>nsys(gap 分析,Ch10 §10.4 的深化)</strong>:</p>
+<ul>
+<li><strong>CPU gap vs kernel gap</strong>:GPU 空闲且 CPU 有 python 活动 → CPU 瓶颈;GPU 空闲且 CPU 也空 → 通信等待/同步阻塞</li>
+<li><strong>CUDA graph 生效验证</strong>:decode step 的 kernel 发射应呈&quot;图内密集 + 图外稀疏&quot;;若每个 kernel 都是独立发射间隔 → graph 没生效(动态 shape 逃逸)</li>
+<li>抓法:稳态负载下抓 30-60s,别抓冷启动</li>
+</ul>
+<p><strong>ncu(单 kernel SOL)</strong>:GEMM 的 Memory % vs Compute %(Ch10);<strong>decode 的 GEMV 期望 Memory SOL 70-90%</strong>(贴带宽 roof),低于 60% 查 occupancy/量化/dequant 开销。</p>
+<p><strong>DCGM(硬件状态)</strong>:<code>dcgmi dmon</code> 的 SM clock、功耗、<strong>throttle 原因</strong>(HW Slowdown = 温度/电压,SW Power Cap = 功耗墙)→ 降频是&quot;TPOT 高&quot;的第五号嫌疑,必须排除。</p>
+<h2 id="s4">20.4 三个完整案例(症状 → 假设 → 证据 → 修复 → 回归)</h2>
+<h3>案例 A:GPU util 35%,TPOT 达标,吞吐上不去</h3>
+<ul>
+<li><strong>L1</strong>:峰值时段 util 35%(SM Active 40%),TPOT p95 达标,吞吐只有压测基线的 60%</li>
+<li><strong>L2</strong>:分段看 decode——单步 kernel 时间正常(5ms 级),但 <code>num_requests_running</code> 均值仅 5-8;<code>gpu_cache_usage</code> 只有 40%(KV 余量充足)</li>
+<li><strong>假设</strong>:decode batch 太小 → AI 低(Ch1:AI≈batch),单步虽快但合批差 → 吞吐 = batch × 1/step_time 上不去</li>
+<li><strong>证据</strong>:nsys timeline:decode 段 gap 占 50%(CPU 在等,不是 GPU 慢);ncu GEMV Memory SOL 65%(batch 小,未贴 roof)</li>
+<li><strong>根因</strong>:<code>max_num_seqs=8</code> 配得太保守(当初为延迟设的),且 chunked prefill token 预算小 → 新请求进不来</li>
+<li><strong>修复</strong>:<code>max_num_seqs</code> 8 → 64,chunk 预算 2K → 8K,同时盯 TPOT p99(容量换来的延迟代价)</li>
+<li><strong>回归</strong>:吞吐 60% → 92% 基线;TPOT p95 +8%,p99 +20%(记录在案,与业务确认可接受);util 35% → 68%</li>
+</ul>
+<h3>案例 B:TP8 的 TPOT p99 偶发尖刺(p99 = 3×p50)</h3>
+<ul>
+<li><strong>L1</strong>:p50 正常(8ms),p99 偶发 20-30ms,点状分布,无时段规律</li>
+<li><strong>L2</strong>:对尖刺请求做分段——decode 步时正常,<strong>all-reduce 段偶发 30×</strong>(NCCL 时间戳/nsys)</li>
+<li><strong>假设</strong>:通信通道问题(候选:NVLink 链路降级 / NIC 争用 / PFC)</li>
+<li><strong>证据</strong>:① <code>nvidia-smi topo -m</code> 发现某两卡 <code>NV18 → NV8</code>(链路降速,硬件);② DCGM NVLink 错误计数增长;③ NCCL_DEBUG=INFO 显示 channel 数减半</li>
+<li><strong>根因</strong>:一根 NVLink 线缆问题(节点搬动后),链路自动降速</li>
+<li><strong>修复</strong>:换线,恢复 18 links;同时加<strong>NVLink 错误计数的告警</strong>(DCGM exporter)</li>
+<li><strong>回归</strong>:p99/p50 从 3× 回到 1.6×;经验:<strong>点状 p99 尖刺先查硬件链路,再查软件</strong></li>
+</ul>
+<h3>案例 C:长 prompt 到来时,decode 请求集体卡顿</h3>
+<ul>
+<li><strong>L1</strong>:某时段(批量长文档导入)TTFT 与 TPOT 同时恶化:TTFT 10s,在跑请求 TPOT 8ms → 60ms</li>
+<li><strong>L2</strong>:分段——一条 128K prefill 占 200ms 级步时间,连续多步;decode 请求被插队等待</li>
+<li><strong>假设</strong>:prefill 未分块(chunked prefill 未开 / chunk 过大)</li>
+<li><strong>证据</strong>:配置检查:<code>chunked_prefill</code> 未启用;nsys 里 prefill 步与 decode 步交替,decode 步前有大 gap</li>
+<li><strong>修复(两级)</strong>:<ol>
+<li>短期:开 chunked prefill(chunk 8K)→ decode 步时恢复 8-11ms,长 prefill 被切块摊平</li>
+<li>长期:该负载满足 Ch9 判据(长上下文 + 高负载 + TTFT/TPOT 双 SLO)→ 立项 <strong>P/D 分离</strong>(prefill 池独立扩缩,decode 池纯净)</li>
+</ol>
+</li>
+<li><strong>回归</strong>:chunked prefill 后 TTFT p95 10s → 4s(排队减少),TPOT p99 60ms → 11ms;P/D 上线后 TTFT 再降 40%(prefill 池加卡),decode 池零长 prefill 干扰</li>
+<li><strong>经验</strong>:chunked prefill 是&quot;步级&quot;答案,P/D 是&quot;结构级&quot;答案——<strong>先用便宜的一级,满足不了判据再上结构级</strong></li>
+</ul>
+<h2 id="s5">动手</h2>
+<p><strong>实验 20.1(半天,7B 单卡)</strong>:复现案例 A:</p>
+<ol>
+<li><code>max_num_seqs=4</code> 起服务,压测(目标:util 30-40%、延迟达标、吞吐低)</li>
+<li>完整走 L1→L2→L3:记录每层拿到的证据与判读(写成一页&quot;诊断报告&quot;)</li>
+<li>逐步修复(max_num_seqs ↑、chunk 预算 ↑),记录每次的 L1 变化</li>
+<li>交付物:一页诊断报告(症状/假设/证据/修复/回归五段),这是 Ch30 简历素材</li>
+</ol>
+<h2 id="s6">章末自测</h2>
+<ol>
+<li>三层框架各回答什么问题?为什么&quot;上来就抓 kernel&quot;是错的?</li>
+<li>&quot;TTFT 高&quot;的五个候选原因,各给一条最便宜的排除证据</li>
+<li>症状进库后,按什么顺序排除假设?(先验概率 + 证据成本)</li>
+<li>CUDA graph 没生效,nsys timeline 长什么样?</li>
+<li>案例 C 的&quot;两级修复&quot;为什么按那个顺序?(成本/风险/判据)</li>
+<li>[进阶]给一个新症状&quot;吞吐随时间缓慢下降(小时级)&quot;,写出你的 L1→L2 排查路径</li>
+</ol>
+<h2 id="s7">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-E07~E15:&quot;GPU util 低怎么查?&quot;&quot;给我一个你的定位流程&quot;&quot;线上性能问题你怎么定位?&quot;</li>
+<li>本章五段式(症状→假设→证据→修复→回归)是 Ch29 所有案例&quot;权衡讨论&quot;的底层格式。</li>
+</ul>
+<footer><a href="ch19.html">上一篇</a><a href="ch21.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

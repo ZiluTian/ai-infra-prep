@@ -1,0 +1,145 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Speculative Decoding · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="6"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">7.1 原理与数学</a><a href="#s2">7.2 Draft 来源谱系</a><a href="#s3">7.3 工程实现</a><a href="#s4">7.4 什么时候不 work(经验表)</a><a href="#s5">动手:投机解码 A/B</a><a href="#s6">章末自测</a><a href="#s7">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="6"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 7 章 Speculative Decoding</h1>
+<blockquote>
+<p>难度 ★★★★ | 目标 ~25 页 | 前置:Ch1、Ch6</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>推导投机解码的期望加速(草稿长度 γ、接受率 α、草稿成本比 c_d)</li>
+<li>解释&quot;无损&quot;:输出分布与目标模型严格一致(rejection sampling 证明梗概)</li>
+<li>对比 draft 来源谱系(小模型 / Medusa / EAGLE / n-gram / self-draft),按负载选型</li>
+<li>写出并读懂 speculative sampling 的核心循环</li>
+<li>预测&quot;什么时候不 work&quot;(高 batch / 低 α / 短输出),并给出经验曲线</li>
+</ol>
+<p><strong>定位</strong>:投机解码是&quot;用计算换步数&quot;的唯一无损手段——它不改变输出分布,只改变每步产出多少 token。</p>
+</blockquote>
+<h2 id="s1">7.1 原理与数学</h2>
+<p>目标模型一步 decode = 一次全量 HBM 权重读取(Ch1)。核心问题:<strong>能否一次读取产出多于 1 个 token?</strong></p>
+<p>投机解码:先用 draft(便宜)猜 γ 个 token,目标模型用<strong>一次并行 forward</strong> 验证这 γ 个 token(tree attention),接受最长合法前缀:</p>
+<pre><code>目标模型独自: [1 token/步]  [1 token/步]  [1 token/步]
+投机解码:    draft:  d1 d2 d3 d4 d5(廉价小模型若干步)
+            target: 一次 forward 验证 d1..d5 → 接受 d1 d2,拒绝 d3
+            → 一轮产出 3 token(2 接受 + 1 个目标模型的&quot;纠正 token&quot;)
+</code></pre>
+<p><strong>数学(Leviathan et al. 2023)</strong>:</p>
+<ul>
+<li>α = 逐 token 接受率。接受是几何过程:第 k 位有效要求前 k−1 位全部被接受 → P(第 k 位被接受) = α^k,一轮期望接受数 <strong>L = α(1−α^γ)/(1−α)</strong>(几何级数求和),另加 1 个纠正 token</li>
+<li>一轮成本 = 草稿 γ×c_d + 目标验证 1(c_d = draft 单步成本 / 目标单步成本)</li>
+<li><strong>净加速 = (1 + L) / (1 + γ·c_d)</strong>;速算式 (1+γα)/(1+γ·c_d) 是其<strong>上限</strong>(忽略几何衰减,高估)</li>
+</ul>
+<p>例:γ=5、α=0.8、c_d=0.1(draft 是 1/10 规模)→ L = 0.8×(1−0.8⁵)/(1−0.8) ≈ 2.69,一轮 3.69 token ÷ 成本 1.5 ≈ <strong>2.5×</strong>(上限式 3.3×);
+同 α 但 c_d=0.5(draft 太大)→ 3.69/3.5 ≈ <strong>1.1×</strong>(上限式 1.4×)。<strong>&quot;投机解码不快&quot;多半是 draft 选型问题,不是原理问题。</strong></p>
+<p><strong>为什么无损(rejection sampling,证明梗概)</strong>:</p>
+<ul>
+<li>draft 分布 q(x),目标分布 p(x)。逐 token:以概率 min(1, p/q) 接受草稿 token;否则从归一化的 max(0, p−q) 重采样</li>
+<li>引理:该过程输出的单 token 分布严格等于 p;token 间串行验证保持联合分布 = 目标模型的自回归分布</li>
+<li>实现:目标模型一次 forward 得到 γ 个位置的概率 + 1 个&quot;纠正位置&quot;;一次采样完成&quot;接受前缀 + 纠正 token&quot;</li>
+</ul>
+<pre><code class="language-python"># speculative sampling 核心(简化自 Leviathan et al.;框架实现为融合 kernel)
+# q: draft 概率 (γ, V);p: 目标概率 (γ+1, V),最后一行是&quot;纠正位置&quot;分布
+def speculative_sample(q, p):
+    r = torch.rand(γ, 1)                       # 均匀随机数
+    accept = (r &lt; p[:, :-1] / q).cumprod(-1)   # 任一位置拒绝 → 其后全部作废
+    n_accept = int(accept.sum())
+    bonus = sample_from(F.relu(p[n_accept] - q[n_accept]))  # 纠正 token: norm(p - q)
+    return draft_tokens[:n_accept] + [bonus]
+</code></pre>
+<blockquote>
+<p>注意:被接受的 token 虽然&quot;来自 draft&quot;,但经过 rejection 过滤后其分布就是 p——<strong>草稿只贡献了候选,不贡献分布</strong>,这是&quot;无损&quot;的全部秘密。</p>
+</blockquote>
+<h2 id="s2">7.2 Draft 来源谱系</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>draft 机制</th>
+<th>需训练</th>
+<th>α 特征</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>draft 模型(Leviathan)</td>
+<td>同家族小模型</td>
+<td>否(现成小模型)</td>
+<td>中</td>
+<td>通用、最快落地</td>
+</tr>
+<tr>
+<td>Medusa</td>
+<td>目标模型上加多头预测未来 k 个 token</td>
+<td>是(微调头)</td>
+<td>高(同模型)</td>
+<td>模型固定</td>
+</tr>
+<tr>
+<td>EAGLE</td>
+<td>特征级自回归(在 hidden state 上 autoregress)</td>
+<td>是(轻量头,训练快)</td>
+<td>很高(0.8+)</td>
+<td>生产首选</td>
+</tr>
+<tr>
+<td>EAGLE-2/3</td>
+<td>免训练动态树 / 多层特征</td>
+<td>部分免训</td>
+<td>高</td>
+<td>快速上线</td>
+</tr>
+<tr>
+<td>n-gram(vLLM 内置 <code>method:ngram</code>;TRT-LLM n-gram spec / llama.cpp ngram-simple)</td>
+<td>从上下文自身取候选(重复/检索)</td>
+<td>否</td>
+<td>高重复负载极高</td>
+<td>RAG / 代码补全 / 抽取</td>
+</tr>
+<tr>
+<td>self-drafting</td>
+<td>跳过目标模型部分层(layer skip)/ look-ahead</td>
+<td>否</td>
+<td>中</td>
+<td>单模型部署</td>
+</tr>
+</tbody></table>
+<p>关键洞察:</p>
+<ol>
+<li><strong>α 取决于&quot;draft 分布与目标有多近&quot;</strong> → EAGLE(特征级)≥ Medusa(同模型头)&gt; 小模型(家族匹配度决定)</li>
+<li><strong>n-gram 是黑马</strong>:负载自重复高时(RAG 答案引用原文、代码模式),候选就在上下文里,α 可逼近 1 且 draft 成本 ≈ 0</li>
+<li><strong>tree attention</strong>:draft 分叉成树(每位置多候选),接受率提升;验证成本 = 树节点数。γ 与树宽的乘积才是真实验证成本(vLLM/SGLang 均支持)</li>
+</ol>
+<h2 id="s3">7.3 工程实现</h2>
+<ul>
+<li>vLLM:<code>--speculative-model &lt;draft&gt;</code>(小模型),或 EAGLE 配置(<code>speculative_config</code> method=eagle)</li>
+<li>SGLang:<code>--speculative-algorithm EAGLE --speculative-num-steps γ --speculative-eagletopk k</code></li>
+<li>源码点(vLLM <code>vllm/v1/spec_decode/</code>):draft 批量 forward(γ 步)→ tree mask 构建(哪个位置可验证哪些候选)→ 目标验证 forward(每请求 γ+1 个位置,一次 forward)→ 7.1 的采样 → 请求状态按&quot;接受长度&quot;推进</li>
+<li><strong>α 监控</strong>:框架逐 step 记录接受率 → α 是运行时可调变量:α &lt; 0.5 → 降 γ 或对该请求关闭(按请求自适应)</li>
+</ul>
+<h2 id="s4">7.4 什么时候不 work(经验表)</h2>
+<ol>
+<li><strong>高 batch</strong>:GPU 已打满(Ch1:AI 高、compute-bound)→ 并行验证 γ token 不比 γ 个串行步便宜——投机只在&quot;decode memory-bound、低 batch&quot;区域有效
+经验:7B-70B 单机,batch &lt; ~32 有意义;batch 128+ 常净亏</li>
+<li><strong>低 α</strong>:代码 / 数学 / 长尾词 → γ 被浪费</li>
+<li><strong>短输出</strong>:输出 &lt; 2γ 时摊不平 draft 开销</li>
+<li><strong>长 prompt 短输出</strong>:TTFT 被 prefill 主导,投机只帮 decode</li>
+</ol>
+<p>经验曲线(示意,7B、γ=5):batch=1 → 3×;batch=16 → 1.6×;batch=64 → 1.05×;代码负载(α≈0.4)→ 从 1.4× 掉到 0.9×(负收益)。</p>
+<blockquote>
+<p><strong>面试陷阱框:&quot;投机解码总是更快,对吗?&quot;</strong>
+答:三个条件缺一不可——(a) decode 处于 memory-bound 区(低 batch);(b) α 足够高(draft 接近目标);(c) 输出足够长。生产里把 α 当被监控指标,把投机解码当<strong>可开关特性</strong>而不是默认配置。</p>
+</blockquote>
+<h2 id="s5">动手:投机解码 A/B</h2>
+<p><strong>实验 7.1(90 分钟)</strong>:7B + EAGLE 头(或 draft 小模型 1.5B),测 batch = 1 / 8 / 32 的吞吐加速比,对照 7.4 预测曲线;再换代码类 prompt 看 α 与加速比同时下滑。</p>
+<p><strong>实验 7.2(读码)</strong>:在 vLLM <code>spec_decode</code> 采样 kernel 里找到&quot;纠正 token 从 norm(p−q) 采样&quot;的位置,用一句话解释它为何保证无损。</p>
+<h2 id="s6">章末自测</h2>
+<ol>
+<li>推导净加速公式;代入 γ=5、α=0.8、c_d=0.1 与 c_d=0.5 两组</li>
+<li>无损性如何保证?&quot;纠正 token&quot;的分布是什么?</li>
+<li>五种 draft 来源按 α 排序并给理由</li>
+<li>n-gram 何时成为最优?为什么它&quot;成本为零&quot;?</li>
+<li>高并发(batch 256)生产服务该不该开投机?为什么?</li>
+<li>[进阶]tree attention 怎么工作?树节点数与验证成本的权衡?</li>
+</ol>
+<h2 id="s7">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-B27~B33:&quot;投机解码为什么无损?&quot;&quot;什么时候不值得?&quot;&quot;EAGLE 和小模型 draft 的本质区别?&quot;&quot;γ 怎么在线调?&quot;</li>
+<li>Ch29 案例 2(低延迟 chat):投机是 TPOT SLO 候选工具(注意低 batch 前提)。</li>
+</ul>
+<footer><a href="ch6.html">上一篇</a><a href="ch8.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

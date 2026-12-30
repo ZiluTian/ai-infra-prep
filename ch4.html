@@ -1,0 +1,301 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>推理引擎架构总览:三个引擎读一遍 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="3"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">4.1 请求生命周期:三个引擎共用的骨架</a><a href="#s2">4.2 vLLM v1:主线源码走读</a><a href="#s3">4.3 SGLang:RadixAttention 与零开销调度</a><a href="#s4">4.4 TensorRT-LLM:编译式路径</a><a href="#s5">4.5 对比与选型</a><a href="#s6">动手:读码 + 双引擎 A/B</a><a href="#s7">章末自测</a><a href="#s8">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="3"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 4 章 推理引擎架构总览:三个引擎读一遍</h1>
+<blockquote>
+<p>难度 ★★★★ | 目标 ~35 页 | 前置:Ch1-3</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>画出请求从 HTTP 到首个 token 的完整路径(API 层 → 调度 → 执行 → 采样 → detokenize),并说出每段在哪个进程/线程、哪个设备</li>
+<li>解释 vLLM 为什么把 v0 重写成 v1(单进程限制),并能说出 v1 双进程架构的主要组件</li>
+<li>说清 SGLang 的&quot;零开销调度&quot;:overlap 调度重叠的是什么、RadixCache 与 vLLM 前缀缓存的差异</li>
+<li>说清 TensorRT-LLM 的编译式路径:什么被编进 engine、为什么还有 in-flight batching</li>
+<li>面对一个部署需求,给出框架选型并讲出理由(4.5 对比表)</li>
+</ol>
+<p><strong>版本说明</strong>:源码走读以 vLLM V1 引擎(发布线 0.x,基线 v0.32.0)、SGLang v0.5.x、TRT-LLM v1.x(基线 v1.2.1)为准(附录 G)。框架迭代快,<strong>&quot;代码地图&quot;会漂移,&quot;组件职责&quot;不会</strong>——读旧版源码时用职责对照。</p>
+</blockquote>
+<h2 id="s1">4.1 请求生命周期:三个引擎共用的骨架</h2>
+<p>无论哪个框架,一条请求的旅程都是六段。先记住骨架,4.2-4.4 再展开&quot;每段在每个框架里由谁做、怎么做得快&quot;:</p>
+<pre><code>HTTP 请求 ──① API层──► 引擎队列 ──② 调度──► ③ 执行(GPU forward)
+   ▲                                                    │
+   │ SSE 流式回传  ◄──⑥ detokenize── ⑤ 状态更新/停检 ◄──┘
+</code></pre>
+<p><strong>① API 层(独立进程,CPU)</strong></p>
+<ul>
+<li>协议解析(OpenAI Chat/Completions)、鉴权限流(网关职责,serving 框架也各有一层)</li>
+<li><strong>chat template + tokenize</strong>:这是推理的第一个&quot;隐形成本&quot;——模板渲染与 batch tokenize 在 CPU 上,高并发时它能成为瓶颈(第 20 章&quot;GPU 闲但 CPU 满&quot;案例的源头之一)</li>
+<li>产出:Request 对象(id、prompt_token_ids、sampling_params:temperature/top_p/max_tokens/stop、priority)</li>
+</ul>
+<p><strong>② 调度(引擎之心,CPU,每 iteration 一次)</strong></p>
+<ul>
+<li>以 iteration(一次 forward 步)为粒度决策:本步放哪些请求、各给多少 prefill token、多少 decode token、是否抢占</li>
+<li>产出 &quot;batch 计划&quot;:(请求列表, 每请求 token 数, KV block 映射)</li>
+<li>第 6 章的全部内容(continuous batching / chunked prefill / 抢占)都发生在这里</li>
+</ul>
+<p><strong>③ 执行(GPU,ModelRunner)</strong></p>
+<ul>
+<li>把 batch 计划组装成张量:input_ids、positions、<strong>block_table(物理 block 映射,第 5 章的产物)</strong></li>
+<li>选择执行路径:decode 步 → CUDA graph 回放(按 batch size 分桶);prefill / 混合 → eager(变长)</li>
+<li>模型 N 层 forward(含 TP/EP 通信,第 15/16 章)+ 采样(temperature/top-p/top-k)</li>
+</ul>
+<p><strong>④→⑤ 状态更新与停检(CPU,调度器内)</strong></p>
+<ul>
+<li>token 入队、block table 推进、停检(EOS / max_tokens / stop string)</li>
+<li>结束请求:释放 KV block(前缀共享时只减引用计数,第 5 章)</li>
+</ul>
+<p><strong>⑥ 输出(CPU,增量)</strong></p>
+<ul>
+<li>增量 detokenize(按字节流式;注意 UTF-8 多字节字符跨步切分)</li>
+<li>SSE 回传;客户端&quot;首 token&quot;时刻即 TTFT 的测量点(第 2 章)</li>
+</ul>
+<p><strong>两个进程问题(面试追问常客)</strong>:</p>
+<ol>
+<li><strong>调度器跑在哪?</strong> CPU 进程。高并发下&quot;CPU 调度速度必须追得上 GPU 执行速度&quot;是硬约束——SGLang 的 overlap 调度(4.3)就是为此而生。</li>
+<li><strong>tokenize 跑在哪?</strong> API 进程,与 GPU 解耦。这正是 vLLM v1 双进程设计(4.2)把 API 层独立出去的动机之一。</li>
+</ol>
+<blockquote>
+<p><strong>案例框:冷启动的第一个 100ms 花在哪</strong>
+冷启动 = 引擎初始化(CUDA context、NCCL init、权重加载、CUDA graph 捕获、KV 池预分配)+ 首请求(JIT 编译、前缀缓存全冷)。70B TP8 的冷启动常见 1-3 分钟,首请求 TTFT 可达稳态的 10-100 倍。生产扩容必须把&quot;预热&quot;纳入部署流程(第 23 章),而不是当成框架 bug。</p>
+</blockquote>
+<h2 id="s2">4.2 vLLM v1:主线源码走读</h2>
+<h3>4.2.1 为什么 v0 要重写</h3>
+<p>v0(2023-2024)是单进程架构:API handler、调度器、模型执行器同进程(每 TP rank 一进程),线程 + ZMQ 连接。它证明了 PagedAttention + continuous batching 的价值,也留下了三个结构性问题:</p>
+<ol>
+<li><strong>GIL 与异步</strong>:调度、tokenize、流式输出、指标日志全抢 GIL,并发越高 CPU 路径越差</li>
+<li><strong>调度与执行耦合</strong>:调度器必须&quot;等 GPU 跑完&quot;才能决定下一步,CPU 决策时间与 GPU 执行严格串行 → CPU 调度耗时直接变成 GPU 空转</li>
+<li><strong>扩展点缺失</strong>:P/D 分离(第 9 章)、分布式 KV、多模态、async LoRA 都需要&quot;第二个进程承载状态&quot;,单进程结构改不动</li>
+</ol>
+<p>v1 的答案:<strong>状态与计算拆成两个(多个)进程,中间用消息</strong>。</p>
+<h3>4.2.2 组件清单</h3>
+<pre><code>┌────────────────────────────┐         ┌───────────────────────────────────┐
+│ API server 进程 (frontend)  │  MP/    │ EngineCore 进程                   │
+│ • OpenAI 协议 / SSE 流式    │  ZMQ    │ • Scheduler(v1/core/sched/       │
+│ • tokenize / detokenize    │◄───────►  scheduler.py)                     │
+│ • 客户端视角的请求状态       │  消息    │ • KVCacheManager + BlockPool      │
+└────────────────────────────┘         │   (v1/core/kv_cache_manager.py)   │
+                                       │ • ModelExecutor(v1/executor/*)    │
+                                       │   └ 每 TP rank: GPUModelRunner    │
+                                       │      (v1/worker/gpu_model_runner) │
+                                       │ • Sampler / Speculator            │
+                                       └───────────────────────────────────┘
+</code></pre>
+<ul>
+<li><strong>API server(frontend)</strong>:协议、tokenize、流式、客户端状态。不感知 KV。</li>
+<li><strong>EngineCore</strong>:一切&quot;推理状态&quot;的家:调度器、KV block 池、请求执行态。每 iteration 主循环在这里。</li>
+<li><strong>GPUModelRunner</strong>:每个 TP rank 一个,收&quot;执行指令&quot;(batch 计划 + block table),回 logits(每位置对词表的未归一化分数,采样输入)/ 采样 token。</li>
+<li>进程间消息传的是<strong>指令与结果,不是 KV</strong>——KV 在 GPU 上,调度器只操作 block 号。</li>
+</ul>
+<blockquote>
+<p><strong>v1 的关键设计点:调度器只操纵整数(block id),不碰字节(KV 内容)</strong>。这个解耦让 KV 传输层(NIXL:NVIDIA 开源的 GPU↔GPU KV/权重搬运库,RDMA 零拷贝,第 9 章)能以&quot;block 搬运工&quot;身份插进 P/D 分离架构,而不需要动调度器。</p>
+</blockquote>
+<h3>4.2.3 每步主循环(调度器核心)</h3>
+<p>v1 调度器每个 iteration 做(伪代码;文件级定位见 4.2.4 代码地图):</p>
+<pre><code>loop:
+ 1. 预算:本步 token 预算 = max_num_batched_tokens(默认 2048,v0.32.0 基线;附录 G)
+    —— prefill chunk 与 decode token 共享这一份预算
+ 2. 先排 running 请求(decode,每请求 1 token):
+    - block 不够 → 抢占:recompute(丢 KV 回 waiting)或 swap(第 6 章)
+ 3. 再排 waiting 队列:
+    - 短 prompt 整段 prefill;长 prompt 取一个 chunk(chunked prefill)
+    - 前缀命中:命中前缀的 block 直接&quot;收养&quot;(引用计数 +1),
+      只把未命中部分计入 prefill 预算
+ 4. 组装 batch:prefill + decode 混合(v1 同一 forward 可共存)
+ 5. 执行指令 → ModelExecutor → 各 rank 的 ModelRunner
+ 6. [v1 异步调度] GPU 跑第 n 步时,CPU 提前排第 n+1 步
+</code></pre>
+<p>三个值得停下来的点:</p>
+<ol>
+<li><strong>token 预算(<code>max_num_batched_tokens</code>)是 v1 的总阀门</strong>:它同时限制 prefill chunk 大小与 decode 数量,决定每步 prefill/decode 比例 → 直接决定 TTFT/TPOT 的权衡曲线形状(第 6 章围绕它展开)。</li>
+<li><strong>前缀缓存 = block 哈希 + 复用</strong>:prefill 前查 block 哈希(带父链),命中 block 被收养、对应 token 不占 prefill 预算——命中越多 TTFT 越低(第 5 章定量)。</li>
+<li><strong>CUDA graph 分桶</strong>:decode batch 按 batch size 桶(如 1,2,4,…,128)捕获 graph,运行选 ≥ 当前 batch 的最近桶,不足部分 pad(pad 的 token 结果丢弃)。变长的 prefill/混合 batch 一般走 eager。padding 开销与 graph 机制本身在第 12 章细讲。</li>
+</ol>
+<h3>4.2.4 代码地图(断点打在哪)</h3>
+<table>
+<thead>
+<tr>
+<th>关注点</th>
+<th>文件(v1)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>调度主循环 / 预算 / 抢占</td>
+<td><code>vllm/v1/core/sched/scheduler.py</code></td>
+</tr>
+<tr>
+<td>block 池 / 前缀哈希 / 收养</td>
+<td><code>vllm/v1/core/kv_cache_manager.py</code></td>
+</tr>
+<tr>
+<td>引擎主循环 / 异步调度</td>
+<td><code>vllm/v1/engine/core.py</code></td>
+</tr>
+<tr>
+<td>张量组装 / CUDA graph 选择</td>
+<td><code>vllm/v1/worker/gpu_model_runner.py</code></td>
+</tr>
+<tr>
+<td>TP 执行器</td>
+<td><code>vllm/v1/executor/mp_executor.py</code></td>
+</tr>
+<tr>
+<td>投机解码</td>
+<td><code>vllm/v1/spec_decode/*</code></td>
+</tr>
+</tbody></table>
+<p>建议阅读顺序(约 2 小时):<code>scheduler.py</code> 的 schedule() → <code>kv_cache_manager.py</code> 的 allocate / allocate_for_prefill → <code>gpu_model_runner.py</code> 的 execute_model。带着一条真实请求在这三处打断点观察,是&quot;读&quot;推理框架最快的方式——比通读源码有效得多。</p>
+<h2 id="s3">4.3 SGLang:RadixAttention 与零开销调度</h2>
+<p>SGLang(SRT,Structured Generation Language;NSDI&#39;24)的架构组件与 vLLM 同构——TokenizerManager(API)、Scheduler(CPU 事件循环)、ModelRunner(每 GPU)、DetokenizerManager,ZMQ 通信。差异全在<strong>两个设计</strong>:</p>
+<p><strong>1. RadixCache:显式基数树管理 KV 复用</strong></p>
+<ul>
+<li>节点 = block 对齐的变长 token 序列;边 = 后续分叉</li>
+<li><code>match_prefix(tokens)</code>:下行求最长匹配前缀 → 命中部分直接复用,零 prefill</li>
+<li><code>cache_finished_req</code>:请求结束时整条路径插入树(ref++)</li>
+<li>逐出:叶子 LRU,可整棵子树逐出(尊重 refcount)</li>
+<li>与 vLLM 的&quot;定长 block + 哈希表&quot;相比:</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>vLLM(哈希 block 池)</th>
+<th>SGLang(radix tree)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>数据结构</td>
+<td>固定 16-token block + hash(含父链)</td>
+<td>变长节点基数树</td>
+</tr>
+<tr>
+<td>命中条件</td>
+<td>按 block 粒度前缀对齐</td>
+<td>任意长度前缀,天然支持分叉</td>
+</tr>
+<tr>
+<td>逐出</td>
+<td>单 block LRU</td>
+<td>子树 LRU</td>
+</tr>
+<tr>
+<td>甜区负载</td>
+<td>通用(共享 system prompt)</td>
+<td>多轮对话、few-shot、tree-of-thought/多候选、agent 循环(共享主干、分叉探索)</td>
+</tr>
+</tbody></table>
+<p>两者目标相同:<strong>用复用消灭重复 prefill</strong>;差别是&quot;能表达多细的复用&quot;。论文报告:高复用负载下端到端最高 ~2-6×(负载相关,复测为准)。</p>
+<p><strong>2. overlap(零开销)调度</strong></p>
+<p>GPU 执行第 n 步 batch 的同时,CPU 完成第 n+1 步的 调度 + 输入组装(block table、CUDA graph 选择)。隐藏的是 CPU 调度/组装耗时(通常每步 ~ms 级)——高并发下 CPU 时间直接变成 GPU 空转,vLLM v1 的异步调度(4.2.3 第 6 步)解决同一问题,两边机制相近、实现细节不同。</p>
+<p><strong>其他值得知道的 SGLang 特性</strong>:</p>
+<ul>
+<li>结构化输出:压缩 FSM(基于 xgrammar 类),约束解码零额外 CPU 往返</li>
+<li>投机解码:EAGLE 等,与 overlap 调度协同</li>
+<li>PD 分离:与 Mooncake 传输引擎集成的 disaggregated prefill(第 9 章)</li>
+</ul>
+<p>源码定位:<code>sglang/srt/managers/scheduler.py</code>(事件循环)、<code>sglang/srt/mem_cache/radix_cache.py</code>(RadixCache:match_prefix / cache_finished_req / 逐出)、<code>sglang/srt/model_executor/model_runner.py</code>。</p>
+<h2 id="s4">4.4 TensorRT-LLM:编译式路径</h2>
+<p>与前两个&quot;解释执行&quot;的引擎不同,TRT-LLM 是 <strong>AOT 编译 + 运行时执行</strong>:</p>
+<ol>
+<li><strong>构建期</strong>:模型定义 + 配置(TP、精度、KV block size、插件)→ 编译出 engine(序列化 plan 文件)。LLM 特有的算子(带 paged KV 的融合 attention、fused MoE、采样)以优化实现 / C++ plugin 形式进入图</li>
+<li><strong>运行期</strong>:executor(Python API)加载 engine,in-flight batching(TRT-LLM 对 continuous batching 的叫法:新请求中途即可加入,不必等 batch 集满,Ch6)在每个 iteration 组 batch(上限 <code>max_batch_size</code>),KV 按 block 预分配,支持 <strong>APC(automatic prefix caching)</strong> 的 block 复用与 host offload(KV 换出主机内存)</li>
+</ol>
+<p>含义与代价:</p>
+<ul>
+<li><strong>性能上限高</strong>:图级优化空间大(kernel 选择、通信重叠、warp(GPU 上 32 线程一组,kernel 调度基本单元)级调优都可在构建期固化),同模型同硬件上常有小幅领先</li>
+<li><strong>模型/配置绑定</strong>:engine 是&quot;模型 × 配置&quot;的产物——<strong>换模型架构、换 TP、换精度都要重编译</strong>;新模型架构支持节奏慢于解释式引擎(社区引擎常随发版即支持,TRT-LLM 要等官方适配)</li>
+<li><strong>精度格式</strong>:FP8(权重+激活)、INT8 SmoothQuant、INT4/INT8-AWQ;Blackwell 上 NVFP4</li>
+<li><strong>开发面</strong>:C++ plugin 生态强,Python 层灵活性弱;调试链路长(engine 是黑盒序列化文件)</li>
+<li>生态位:NVIDIA 全家桶(NIM 微服务即基于 TRT-LLM)、边缘(Jetson)是它的独占领地</li>
+</ul>
+<h2 id="s5">4.5 对比与选型</h2>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>vLLM(v1)</th>
+<th>SGLang</th>
+<th>TensorRT-LLM</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>执行模型</td>
+<td>解释式,双进程引擎</td>
+<td>解释式,事件循环 + overlap</td>
+<td>AOT 编译 + in-flight batching</td>
+</tr>
+<tr>
+<td>KV 复用</td>
+<td>定长 block + 哈希前缀缓存</td>
+<td>radix tree(RadixAttention)</td>
+<td>APC block 复用</td>
+</tr>
+<tr>
+<td>调度特色</td>
+<td>统一 token 预算、异步调度</td>
+<td>零开销调度、cache-aware 路由(agent 负载口径见附录 H)</td>
+<td>运行时 batch 上限、host offload</td>
+</tr>
+<tr>
+<td>投机解码</td>
+<td>draft 模型 / EAGLE / Medusa 类</td>
+<td>EAGLE 类,与 overlap 协同</td>
+<td>lookahead / draft-target</td>
+</tr>
+<tr>
+<td>MoE</td>
+<td>fused_moe + EP(DeepEP 集成)</td>
+<td>EP + DeepEP</td>
+<td>wide expert + fused MoE + EP</td>
+</tr>
+<tr>
+<td>量化覆盖</td>
+<td>最广(GPTQ/AWQ/FP8/…)</td>
+<td>广(AWQ/GPTQ/FP8)</td>
+<td>FP8 / INT8-AWQ / INT4-AWQ / NVFP4</td>
+</tr>
+<tr>
+<td>二次开发</td>
+<td>Python 插件面、LoRA、社区热</td>
+<td>Python(SRT),迭代快</td>
+<td>C++ plugin,门槛高</td>
+</tr>
+<tr>
+<td>新模型支持</td>
+<td>快(社区)</td>
+<td>快</td>
+<td>慢(官方适配节奏)</td>
+</tr>
+<tr>
+<td>生态</td>
+<td>社区最大,事实标准</td>
+<td>研究友好、结构化生成</td>
+<td>NVIDIA 栈、NIM、边缘</td>
+</tr>
+</tbody></table>
+<p><strong>选型决策(面试可直接背的三条)</strong>:</p>
+<ol>
+<li><strong>默认 vLLM</strong>:社区最大、特性迭代最快、踩坑资料最多;性能同档时,选维护风险最低的</li>
+<li><strong>高前缀复用 / 结构化输出 / 多候选分叉负载 → SGLang</strong>:radix tree 与约束解码是结构性优势,不是参数调出来的</li>
+<li><strong>模型集固定 + 追求极限性能 + C++ 团队 + NVIDIA 全栈(含边缘)→ TRT-LLM</strong>:编译期固化换运行期上限</li>
+</ol>
+<blockquote>
+<p>重要提醒:选型不是一次性决定。<strong>每一代新模型出来,三家的支持速度与优化深度都会重新洗牌</strong>——&quot;上一代选 TRT-LLM,这一代先跑社区引擎&quot;是常态。选型结论必须带&quot;截至哪个版本&quot;的注脚(附录 G)。</p>
+</blockquote>
+<h2 id="s6">动手:读码 + 双引擎 A/B</h2>
+<p><strong>实验 4.1(2 小时,不需 GPU)</strong>:按 4.2.4 代码地图读 vLLM v1,产出三张图:</p>
+<ol>
+<li>请求状态机(waiting → running → preempted → finished 的迁移条件)</li>
+<li>block 生命周期(allocate → 共享 ref++ → 逐出/释放)</li>
+<li>一个 iteration 的 CPU/GPU 时间线(调度 → 执行 → 输出,标出 v1 异步调度的重叠区)</li>
+</ol>
+<p><strong>实验 4.2(有 GPU,1 小时)</strong>:同一 7B 模型分别用 vLLM 与 SGLang 拉起,跑第 2 章 A/B/C 三组负载,对比 TTFT/TPOT/吞吐——重点看 C(50% 前缀复用):SGLang 的 radix 优势是否显现、vLLM 开 <code>--enable-prefix-caching</code> 后差距多少。两份报告并存,写一句&quot;该负载下谁更优、为什么&quot;。</p>
+<h2 id="s7">章末自测</h2>
+<ol>
+<li>请求六段生命周期:每段发生在哪个进程、CPU 还是 GPU、对应哪个组件?</li>
+<li>vLLM 为什么拆双进程?&quot;调度器只操纵 block 号&quot;为第 9 章的什么能力铺了路?</li>
+<li>RadixCache 与哈希前缀缓存的差异(数据结构 / 命中条件 / 逐出 / 甜区负载)?</li>
+<li>TRT-LLM 的 engine 编译了什么?哪些改动需要重编译?为什么它还需要 in-flight batching?</li>
+<li>两个需求各给一个选型: (a) 编码助手,7B,高频 few-shot 复用 + JSON 结构化输出; (b) 32 卡集群上固定 70B 的生产 serving,C++ 团队,追求极限性能</li>
+</ol>
+<h2 id="s8">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-B01~B10:&quot;vLLM v0 为什么重写成 v1?&quot;&quot;RadixCache 怎么实现、比哈希 block 好在哪?&quot;&quot;TRT-LLM 编译了什么?&quot;&quot;你会怎么选框架?&quot;</li>
+<li>Ch29 案例 2(低延迟 chat)的引擎选择 + overlap 调度讨论;案例 6(多租户)涉及多引擎网关。</li>
+</ul>
+<footer><a href="ch3.html">上一篇</a><a href="ch5.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

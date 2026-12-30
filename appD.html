@@ -1,0 +1,617 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>术语表(EN ↔ 中文) · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="33"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">一、阶段与指标(Ch1-2)</a><a href="#s2">二、KV 与显存(Ch3, Ch5, Ch8)</a><a href="#s3">三、调度与批处理(Ch4, Ch6)</a><a href="#s4">四、投机解码(Ch7)</a><a href="#s5">五、量化(Ch8)</a><a href="#s6">六、P/D 分离(Ch9)</a><a href="#s7">七、并行(Ch14-17)</a><a href="#s8">八、集合通信与网络(Ch13, Ch18)</a><a href="#s9">九、可靠性与容量(Ch19, Ch22, Ch29)</a><a href="#s10">十、硬件与 CUDA(Ch10, Ch11, Ch12)</a><a href="#s11">十一、工具链(Ch24)</a><a href="#s12">十二、注意力与 kernel(Ch11)</a><a href="#s13">十三、MoE(Ch13, Ch16)</a><a href="#s14">十四、运维与成本(Ch19, Ch23, Ch29)</a><a href="#s15">十五、引擎与接口(Ch4, 全书)</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="33"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>附录 D:术语表(EN ↔ 中文)</h1>
+<blockquote>
+<p>全书高频术语对照。格式:英文 | 中文(一句话口径)。分组按书中出现的主章节。
+面试里用<strong>中文说机制 + 英文报指标</strong>(如&quot;前缀缓存命中率掉了,前缀感知路由要查&quot;)——两种语言切换自然 = 真用过。</p>
+</blockquote>
+<h2 id="s1">一、阶段与指标(Ch1-2)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Prefill</td>
+<td>预填充:一次性处理整个 prompt 的阶段,计算密集(FLOPs ∝ 输入长度)</td>
+</tr>
+<tr>
+<td>Decode</td>
+<td>解码:逐 token 自回归生成,带宽密集(每步读全量权重 + KV)</td>
+</tr>
+<tr>
+<td>TTFT (Time to First Token)</td>
+<td>首 token 延迟:排队 + prefill + 首个 decode 步(公式 2-1)</td>
+</tr>
+<tr>
+<td>TPOT (Time per Output Token)</td>
+<td>每输出 token 时间:(E2E − TTFT)/(n_out − 1),decode 阶段口径</td>
+</tr>
+<tr>
+<td>ITL (Inter-Token Latency)</td>
+<td>token 间延迟:相邻两 token 的时间差序列,尖刺定位用</td>
+</tr>
+<tr>
+<td>goodput</td>
+<td>有效吞吐:SLO 约束下的最大可持续输出 tokens/s(公式 2-5,生产目标函数)</td>
+</tr>
+<tr>
+<td>SLO (Service Level Objective)</td>
+<td>服务级目标:对<strong>分位数</strong>(p95/p99)的承诺,不是均值承诺</td>
+</tr>
+<tr>
+<td>burn rate</td>
+<td>预算燃烧率:SLO 错误预算的消耗速率,双窗口(短窗快烧 + 长窗慢烧)告警</td>
+</tr>
+<tr>
+<td>load profile</td>
+<td>负载画像:输入/输出长度分布 + 到达率 + 前缀复用率,容量规划的第一输入</td>
+</tr>
+</tbody></table>
+<h2 id="s2">二、KV 与显存(Ch3, Ch5, Ch8)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>KV cache</td>
+<td>键值缓存:每 token 的 K/V 张量,随序列增长,显存的第一变量</td>
+</tr>
+<tr>
+<td>PagedAttention</td>
+<td>分页注意力:KV 按 block 非连续存放 + block table 映射,vLLM 的核心机制</td>
+</tr>
+<tr>
+<td>block table</td>
+<td>块表:逻辑 block → 物理 block 的映射,每请求一张</td>
+</tr>
+<tr>
+<td>prefix cache</td>
+<td>前缀缓存:相同前缀(系统提示词/多轮会话)的 KV 复用,命中 = 省 prefill</td>
+</tr>
+<tr>
+<td>RadixCache / RadixAttention</td>
+<td>基数树前缀缓存:SGLang 的前缀复用结构,按最长公共前缀检索</td>
+</tr>
+<tr>
+<td>KV quantization</td>
+<td>KV 量化:KV 存 FP8(或 INT8),显存 ÷2,近无损(长上下文退化需测)</td>
+</tr>
+<tr>
+<td>sliding window attention</td>
+<td>滑动窗口注意力:只保留最近 W 个 token 的 KV,KV 上界与序列长度解耦</td>
+</tr>
+<tr>
+<td>KV eviction / offload</td>
+<td>KV 逐出 / 换出:内存不够时丢 block(recompute)或换出到 CPU(swap)</td>
+</tr>
+</tbody></table>
+<h2 id="s3">三、调度与批处理(Ch4, Ch6)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>static batching</td>
+<td>静态批处理:整批同进退,尾部空闲浪费(batching 的&quot;第一级&quot;)</td>
+</tr>
+<tr>
+<td>continuous batching</td>
+<td>连续批处理:请求级进出,完成即走、等待即入(batching 的&quot;第二级&quot;)</td>
+</tr>
+<tr>
+<td>in-flight batching</td>
+<td>飞行中批处理:TRT-LLM 的叫法,迭代级动态组 batch(与 continuous 同族)</td>
+</tr>
+<tr>
+<td>chunked prefill</td>
+<td>分块预填充:长 prefill 切成 chunk 与 decode 同批,保护 TTFT/TPOT 互不尖刺</td>
+</tr>
+<tr>
+<td>token budget</td>
+<td>令牌预算:每步允许处理的总 token 数(max_num_batched_tokens),goodput 核心旋钮</td>
+</tr>
+<tr>
+<td>preemption</td>
+<td>抢占:显存不够时踢出 running 请求(重算或换出),换容量毁尾延迟</td>
+</tr>
+<tr>
+<td>recompute</td>
+<td>重计算:抢占后重跑 prefill(不占 CPU 内存,但有算力成本)</td>
+</tr>
+<tr>
+<td>swap (KV offload)</td>
+<td>换出:KV 搬到 CPU 内存保留(占内存带宽,恢复快于 recompute)</td>
+</tr>
+<tr>
+<td>load shedding</td>
+<td>负载 shed:过载时主动拒绝/降级(429),保 SLO 的最后一道闸</td>
+</tr>
+<tr>
+<td>noisy neighbor</td>
+<td>吵闹邻居:同池内某租户的长请求拖坏他人的延迟,池隔离的动机</td>
+</tr>
+</tbody></table>
+<h2 id="s4">四、投机解码(Ch7)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>speculative decoding</td>
+<td>投机解码:draft 猜 γ 个 + target 一次并行验证,无损(接受分布 = target 分布)</td>
+</tr>
+<tr>
+<td>draft model</td>
+<td>草稿模型:小模型/前缀 n-gram 提供候选 token,成本必须 ≪ target 验证</td>
+</tr>
+<tr>
+<td>EAGLE</td>
+<td>特征级投机:用 target 中间特征 + 轻量头预测,draft 与 target 同分布</td>
+</tr>
+<tr>
+<td>Medusa</td>
+<td>多头投机:target 上加多个解码头并行出多个候选,无需独立 draft</td>
+</tr>
+<tr>
+<td>n-gram speculation</td>
+<td>n-gram 投机:用上下文/自重复历史提供候选,零 draft 成本,代码类负载 α 高</td>
+</tr>
+<tr>
+<td>tree attention</td>
+<td>树注意力:候选组织成树一次验证多分支,提高一次验证的覆盖</td>
+</tr>
+<tr>
+<td>acceptance rate (α)</td>
+<td>接受率:draft token 被 target 接受的概率,净加速的第一变量</td>
+</tr>
+</tbody></table>
+<h2 id="s5">五、量化(Ch8)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>quantization</td>
+<td>量化:低比特表示权重/激活,decode 从&quot;读 140GB&quot;变&quot;读 35-70GB&quot;</td>
+</tr>
+<tr>
+<td>GPTQ</td>
+<td>逐列量化算法:基于 Hessian 的逐列误差补偿,4bit 常用</td>
+</tr>
+<tr>
+<td>AWQ</td>
+<td>激活感知量化:保护&quot;显著权重&quot;(激活大的通道),4bit 常用</td>
+</tr>
+<tr>
+<td>SmoothQuant</td>
+<td>平滑量化:把激活离群值难度平滑到权重,W8A8 的使能技术</td>
+</tr>
+<tr>
+<td>W4A16 / W8A8</td>
+<td>权重/激活位宽组合:W4A16 省带宽, W8A8 省算力+带宽</td>
+</tr>
+<tr>
+<td>per-group / per-block scale</td>
+<td>组/块缩放:每 k 个权重一个缩放因子,低比特的精度保底盘</td>
+</tr>
+<tr>
+<td>E4M3 / E5M2</td>
+<td>FP8 两种格式:E4M3(范围小精度高,权重/激活常用)vs E5M2(范围大,梯度/离群值)</td>
+</tr>
+<tr>
+<td>NVFP4</td>
+<td>Blackwell 的 FP4 格式:per-block scale,生态窗口期(Ch12 §12.4 决策清单)</td>
+</tr>
+</tbody></table>
+<h2 id="s6">六、P/D 分离(Ch9)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>P/D disaggregation</td>
+<td>P-D 分离:prefill 与 decode 分池部署,消除 KV 池竞争与扩缩容不对称</td>
+</tr>
+<tr>
+<td>disaggregated serving</td>
+<td>解耦式服务:P/D 分离的学术叫法(DistServe/Splitwise 一系)</td>
+</tr>
+<tr>
+<td>KV transfer</td>
+<td>KV 传输:P 完成后把 KV 搬到 D 池(带宽 + 延迟 + 与 NCCL 抢口三大成本)</td>
+</tr>
+<tr>
+<td>NIXL</td>
+<td>NVIDIA 的 KV/张量搬运传输层,block 级,与 PagedAttention 块号体系对接</td>
+</tr>
+<tr>
+<td>Mooncake</td>
+<td>KV-centric 架构(月之暗面):以 KV 缓存为一等公民的分离式设计</td>
+</tr>
+<tr>
+<td>slot reservation</td>
+<td>槽位预留:D 池先占 KV 槽位 P 再开工,防止 P 白算(同步协议核心)</td>
+</tr>
+</tbody></table>
+<h2 id="s7">七、并行(Ch14-17)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>TP (Tensor Parallelism)</td>
+<td>张量并行:切 GEMM(行切/列切),每层 2 次 all-reduce,天花板 = NVLink 域</td>
+</tr>
+<tr>
+<td>PP (Pipeline Parallelism)</td>
+<td>流水线并行:切层,点对点传激活,bubble 与 micro-batch 的权衡</td>
+</tr>
+<tr>
+<td>DP (Data Parallelism)</td>
+<td>数据并行:多副本各吃流量,零通信,故障域 = 1 副本</td>
+</tr>
+<tr>
+<td>EP (Expert Parallelism)</td>
+<td>专家并行:切 MoE expert,all-to-all 通信,负载偏斜敏感</td>
+</tr>
+<tr>
+<td>SP (Sequence Parallelism)</td>
+<td>序列并行(训练侧):切注意力/归一化的序列维,降激活显存</td>
+</tr>
+<tr>
+<td>CP (Context Parallelism)</td>
+<td>上下文并行:切序列做 attention,长 prefill/decode 的 KV 摊薄手段</td>
+</tr>
+<tr>
+<td>Ulysses</td>
+<td>序列并行方案:all-to-all 换 head 分布,节点内带宽足时用</td>
+</tr>
+<tr>
+<td>Ring Attention</td>
+<td>环形注意力:KV 沿环 P2P 轮转,可跨节点上 RDMA,与计算重叠</td>
+</tr>
+</tbody></table>
+<h2 id="s8">八、集合通信与网络(Ch13, Ch18)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>all-reduce</td>
+<td>全归约:所有 rank 求和/取回,TP 每层 2 次(节点内 NVLink 为主)</td>
+</tr>
+<tr>
+<td>all-to-all</td>
+<td>全对全:每对 rank 都收发,EP 的 dispatch/combine</td>
+</tr>
+<tr>
+<td>ring / tree (algorithm)</td>
+<td>环/树算法:NCCL 的两种集合通信算法,大消息 ring 带宽优、小消息 tree 延迟优</td>
+</tr>
+<tr>
+<td>NVLS (NVSwitch SHARP)</td>
+<td>NVSwitch 内硬件规约:节点内小-中消息加速,H100 节点内默认可用</td>
+</tr>
+<tr>
+<td>busbw</td>
+<td>总线带宽:nccl-tests 的算法带宽口径,= algbw × 2(N−1)/N,判网络用</td>
+</tr>
+<tr>
+<td>GDR (GPUDirect RDMA)</td>
+<td>网卡直读显存:跨机零拷贝,不生效时带宽打对折(附录 C 排查组)</td>
+</tr>
+<tr>
+<td>IBGDA</td>
+<td>IB GPU Direct Async:GPU 直接发 IB 消息,省 CPU 转发(EP low-latency 路径)</td>
+</tr>
+<tr>
+<td>PFC / ECN</td>
+<td>基于优先级的流控 / 显式拥塞通知:RoCE 无损以太网的两个开关,配错 = 风暴</td>
+</tr>
+<tr>
+<td>RoCE / InfiniBand</td>
+<td>以太网 RDMA / 专用 RDMA 网络:跨机通信的两种底座</td>
+</tr>
+<tr>
+<td>rail-optimized</td>
+<td>轨道优化布线:GPU i 只连 NIC i(同轨),rail 内满带宽、跨 rail 打对折</td>
+</tr>
+</tbody></table>
+<h2 id="s9">九、可靠性与容量(Ch19, Ch22, Ch29)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>gang scheduling</td>
+<td>整组调度:一个并行组(TP8/EP32)必须整组上/整组下,不能拆</td>
+</tr>
+<tr>
+<td>fault domain</td>
+<td>故障域:一次故障能打到多大范围(EP32 副本 = 4 节点故障域)</td>
+</tr>
+<tr>
+<td>N+1 (redundancy)</td>
+<td>N+1 冗余:容量按&quot;挂 1 个故障域后仍达标&quot;设计(N+1 规则,案例 9)</td>
+</tr>
+<tr>
+<td>MTTR / RTO</td>
+<td>平均修复时间 / 恢复时间目标:进程 &lt;2min,节点 &lt;20min 的量级目标</td>
+</tr>
+<tr>
+<td>canary</td>
+<td>灰度:新版本先吃小流量,门禁过了再放量</td>
+</tr>
+<tr>
+<td>drain</td>
+<td>排水:节点下线前把 in-flight 请求跑完再撤(优雅下线)</td>
+</tr>
+<tr>
+<td>shadow traffic</td>
+<td>影子流量:复制生产请求到新版本跑,不返回用户,比 canary 更安全的验证</td>
+</tr>
+</tbody></table>
+<h2 id="s10">十、硬件与 CUDA(Ch10, Ch11, Ch12)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Roofline</td>
+<td>屋顶线模型:time = max(FLOPs/峰值算力, bytes/峰值带宽),判定 bound 的第一工具</td>
+</tr>
+<tr>
+<td>arithmetic intensity (AI)</td>
+<td>算术强度:FLOPs/bytes,低于 ridge 点 = memory-bound</td>
+</tr>
+<tr>
+<td>memory-bound / compute-bound</td>
+<td>带宽受限 / 计算受限:decode 典型 memory-bound,prefill 典型 compute-bound</td>
+</tr>
+<tr>
+<td>SOL (speed of light)</td>
+<td>光速上限:ncu 里硬件理论峰值,实测/SOL = 效率</td>
+</tr>
+<tr>
+<td>occupancy</td>
+<td>占用率:活跃 warp 数占上限的比例,低 = SM 空转(但低 occupancy 未必慢)</td>
+</tr>
+<tr>
+<td>bank conflict</td>
+<td>存储体冲突:共享内存多 lane 同 bank 串行化,attention kernel 常见</td>
+</tr>
+<tr>
+<td>TMA (Tensor Memory Accelerator)</td>
+<td>张量内存加速器:Hopper 的异步块拷贝单元,DeepGEMM 的 multicast 靠它</td>
+</tr>
+<tr>
+<td>WGMMA</td>
+<td>warpgroup 矩阵乘指令:Hopper FP8/FP16 GEMM 的指令级形态</td>
+</tr>
+<tr>
+<td>CUDA Graph</td>
+<td>计算图:把一串 kernel 录制后整体发射,消掉 per-kernel launch 开销</td>
+</tr>
+<tr>
+<td>kernel launch overhead</td>
+<td>内核启动开销:每 kernel 3-10μs,小 batch 时 CPU 发射成为瓶颈(公式 12-1)</td>
+</tr>
+<tr>
+<td>SM / warp</td>
+<td>流式多处理器 / 线程束:GPU 的计算单元与 32 线程调度单位</td>
+</tr>
+<tr>
+<td>ECC / XID error</td>
+<td>显存纠错 / 驱动错误码:卡级故障的两种信号,XID 码决定隔离策略</td>
+</tr>
+<tr>
+<td>MFU / SM Active</td>
+<td>模型浮点利用率 / SM 活跃率:两种&quot;利用率&quot;口径,成本核算用 SM Active</td>
+</tr>
+<tr>
+<td>power cap / throttle</td>
+<td>功耗墙 / 降频:集群供电限制下的性能天花板,验收要查 throttle 计数</td>
+</tr>
+</tbody></table>
+<h2 id="s11">十一、工具链(Ch24)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>DCGM</td>
+<td>Data Center GPU Manager:卡级监控/诊断(XID、SM Active、throttle)</td>
+</tr>
+<tr>
+<td>nsys</td>
+<td>系统级 profiler:时间线级,看 kernel 间隙、CPU-GPU 同步、launch gap</td>
+</tr>
+<tr>
+<td>ncu</td>
+<td>kernel 级 profiler:单 kernel 的 SOL/occupancy/访存效率,看 kernel 内部</td>
+</tr>
+<tr>
+<td>nccl-tests</td>
+<td>NCCL 基准:busbw 基线 + 带载基线,网络问题的第一证据</td>
+</tr>
+</tbody></table>
+<h2 id="s12">十二、注意力与 kernel(Ch11)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>FlashAttention</td>
+<td>精确 attention 的 IO 感知实现:tiling + online softmax,不物化 N×N 矩阵</td>
+</tr>
+<tr>
+<td>FlashDecoding</td>
+<td>解码 attention:KV 沿 batch 维切分(split-K)并行,长 KV 下 decode 的标配</td>
+</tr>
+<tr>
+<td>FlashInfer</td>
+<td>变长 batch attention kernel 库:decode/prefill 混合 batch 的特化实现</td>
+</tr>
+<tr>
+<td>MLA (Multi-head Latent Attention)</td>
+<td>多头潜在注意力:KV 压缩为 latent(DeepSeek V3 系),KV 显存 ÷ 数倍</td>
+</tr>
+<tr>
+<td>GQA / MHA / MQA</td>
+<td>分组/多/单头注意力:kv_heads 数决定 KV 显存(GQA = 8 头共享一份 KV)</td>
+</tr>
+<tr>
+<td>kernel fusion</td>
+<td>算子融合:多 kernel 合一,消中间显存读写 + launch 开销(RMSNorm+residual 典型)</td>
+</tr>
+<tr>
+<td>Triton</td>
+<td>tile 级 GPU 编程:Python 写 kernel,推理侧自定义算子的第一选择</td>
+</tr>
+<tr>
+<td>CUTLASS</td>
+<td>NVIDIA 的 GEMM template 库:FP8/FP4 GEMM 的参考实现与起点</td>
+</tr>
+</tbody></table>
+<h2 id="s13">十三、MoE(Ch13, Ch16)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>MoE (Mixture of Experts)</td>
+<td>混合专家:每 token 只激活部分 expert,总参数大、激活参数小</td>
+</tr>
+<tr>
+<td>router / gate</td>
+<td>路由器:每 token 选 top-k expert 的打分层,数据相关 → EP 偏斜的根源</td>
+</tr>
+<tr>
+<td>expert</td>
+<td>专家:一个 FFN 子网,EP 下每卡放 1/EP 的 expert</td>
+</tr>
+<tr>
+<td>grouped GEMM</td>
+<td>分组矩阵乘:不同 expert 的 GEMM 一次 kernel 跑完(变长 batch GEMM)</td>
+</tr>
+<tr>
+<td>hot expert</td>
+<td>热专家:流量偏斜下 M_e 远超均值的 expert,所在卡 GEMM 放大 → p99 尖刺</td>
+</tr>
+<tr>
+<td>straggler</td>
+<td>掉队者:集合通信里最慢的 rank,EP 下 = 热 expert 卡,全组等它</td>
+</tr>
+</tbody></table>
+<h2 id="s14">十四、运维与成本(Ch19, Ch23, Ch29)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>nightly bench</td>
+<td>夜间基准:CI 里每晚压测,性能回归门禁(5% 回退即报警)</td>
+</tr>
+<tr>
+<td>$/M token</td>
+<td>每百万 token 成本:卡数 × $/卡时 ÷ 实测 goodput,成本口径(Ch19 §19.4)</td>
+</tr>
+<tr>
+<td>capacity planning</td>
+<td>容量规划:流量 → 画像 → 实测 goodput → 卡数 × 余量(附录 A 公式链)</td>
+</tr>
+<tr>
+<td>autoscaling</td>
+<td>自动扩缩容:按队列/负载扩缩副本,回缩要滞后(防锯齿)</td>
+</tr>
+<tr>
+<td>SLO-aware scaling</td>
+<td>SLO 感知扩缩容:扩缩目标是&quot;保 SLO 余量&quot;不是&quot;保利用率&quot;,带预测提前量</td>
+</tr>
+<tr>
+<td>prefix-aware routing</td>
+<td>前缀感知路由:同前缀请求软亲和到同副本,命中率最大化</td>
+</tr>
+<tr>
+<td>consistent hashing</td>
+<td>一致性哈希:副本上下线只迁移 1/N 的前缀映射,路由稳定性的基础</td>
+</tr>
+<tr>
+<td>co-location (mixed deployment)</td>
+<td>混部:推理空闲卡跑训练/批任务,峰谷互补(利用率核算要单独报)</td>
+</tr>
+</tbody></table>
+<h2 id="s15">十五、引擎与接口(Ch4, 全书)</h2>
+<table>
+<thead>
+<tr>
+<th>英文</th>
+<th>中文</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>vLLM</td>
+<td>PagedAttention 推理引擎,本书主实验框架(v1.x 架构)</td>
+</tr>
+<tr>
+<td>SGLang</td>
+<td>RadixAttention + 结构化输出专精的推理引擎(v0.5.x 为基线)</td>
+</tr>
+<tr>
+<td>TRT-LLM</td>
+<td>NVIDIA 的图编译式引擎:in-flight batching + plugin,性能上限型选择</td>
+</tr>
+<tr>
+<td>OpenAI-compatible API</td>
+<td>OpenAI 兼容接口:serving 的统一出口(/v1/chat/completions),压测/网关对接口</td>
+</tr>
+<tr>
+<td>structured output</td>
+<td>结构化输出:受约束解码(如 JSON schema),SGLang 的核心卖点</td>
+</tr>
+<tr>
+<td>sampling (top-k / top-p)</td>
+<td>采样:输出 logits 上的候选裁剪,top-k 截断 + top-p 核采样</td>
+</tr>
+</tbody></table>
+<footer><a href="appC.html">上一篇</a><a href="appE.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

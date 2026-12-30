@@ -1,0 +1,118 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>集群实战与硬件选型 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="18"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">19.1 硬件对比与 serving 影响(选型主表见附录 B)</a><a href="#s2">19.2 集群形态与故障域</a><a href="#s3">19.3 集群级负载均衡</a><a href="#s4">19.4 成本与效率</a><a href="#s5">动手</a><a href="#s6">章末自测</a><a href="#s7">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="18"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 19 章 集群实战与硬件选型</h1>
+<blockquote>
+<p>难度 ★★★★ | 目标 ~25 页 | 前置:Ch14-18
+分层:19.1 [基础];19.2-19.4 [进阶]。</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>用&quot;容量 → 带宽 → 价格 → 生态&quot;四步为负载选卡(H100/H200/B200)</li>
+<li>说清 gang 调度下的故障域与&quot;整节点备用&quot;的容量规划含义</li>
+<li>设计多副本全局路由(前缀感知哈希 + MoE 热 expert 容量路由 + SLO 分级)</li>
+<li>写出 $/百万 token 的成本模型(含利用率修正),并解释 autoscaling 的冷启动问题</li>
+</ol>
+</blockquote>
+<h2 id="s1">19.1 硬件对比与 serving 影响(选型主表见附录 B)</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>H100 SXM</th>
+<th>H200 SXM</th>
+<th>B200</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>HBM</td>
+<td>80GB,3.35TB/s</td>
+<td>141GB,4.8TB/s(+44%)</td>
+<td>180GB,7.7TB/s</td>
+</tr>
+<tr>
+<td>精度</td>
+<td>FP8 1979T</td>
+<td>同 H100</td>
+<td>FP8 ~4.5P / <strong>FP4 ~9P</strong></td>
+</tr>
+<tr>
+<td>NVLink</td>
+<td>900GB/s</td>
+<td>900GB/s</td>
+<td>1.8TB/s</td>
+</tr>
+</tbody></table>
+<p><strong>对 serving 的传导(Ch10 结论的落地)</strong>:</p>
+<ul>
+<li><strong>H100 → H200</strong>:decode(memory-bound)预期 <strong>+30-40%</strong>(带宽 +44%,attention/计算段不受益,打折);prefill(compute-bound)≈ 不变;<strong>KV 容量 +76% → 并发上限 +70-76%(Ch3 公式直接回代)</strong>。一句话:&quot;H200 买的是并发与长上下文,不是算力&quot;</li>
+<li><strong>B200</strong>:FP4 让 MoE 权重字节 1/4 → <strong>单卡模型容量 ×4 + decode 带宽 ~2×(vs H100)</strong>;代价 = 生态成熟度(FP4 kernel/量化工具链 2025 年仍在爬坡,Ch8 §8.5)</li>
+<li><strong>H800(常见变体)</strong>:NVLink 降为 400GB/s → 节点内 TP 通信比上升(TP8 可用,但通信占比 ~2×)——<strong>看拓扑表再谈 TP</strong>(Ch18 §18.1)</li>
+</ul>
+<p><strong>&quot;该买什么卡&quot;四步决策(面试模板)</strong>:</p>
+<pre><code>① 容量:模型 + KV 池装不装得下?(Ch3 公式,先定最小卡数)
+② 带宽:decode TPOT 目标 → 需要多少 HBM 带宽?(Ch1 roofline)
+③ 价格:$/card-hour × 卡数 × 利用率(§19.4)
+④ 生态:kernel 成熟度(FP4? MLA 特化 kernel? DeepEP 支持?)
+</code></pre>
+<p>典型结论:低延迟 chat → H200;高吞吐批处理 → H100(性价比)或 B200(FP4 MoE);1M 长上下文 → H200/B200(容量先行);MoE 大模型 → B200(FP4)或 H100 FP8(稳妥)。</p>
+<h2 id="s2">19.2 集群形态与故障域</h2>
+<p><strong>基本单元</strong>:8 卡 HGX 节点 + 8 个 NIC(GPU:NIC = 1:1,rail-optimized,Ch18 §18.2)。<strong>节点 = 调度与故障的基本单位</strong>——因为 gang 调度要求并行组整组分配(Ch14 §14.4):</p>
+<ul>
+<li><strong>1 节点挂 = 整个并行组挂</strong>(TP/EP/CP 状态跨卡)→ 容量瞬间掉 1 个副本</li>
+<li><strong>TP8 组不能降级成 TP7</strong>(切分不均)→ 恢复 = 换整节点重启,不是&quot;补一张卡&quot;</li>
+<li><strong>容量规划含义</strong>:要维持 N 副本的 SLO,物理上需要 <strong>N + 1 个整节点</strong>(1 节点为热备/维修余量);备件以&quot;整节点&quot;计,不以&quot;卡&quot;计</li>
+<li>电力/散热约束(量级):H100 SXM 700W/卡 → 单节点 ~6-7kW,单机架 8 节点需 50kW+ 供电 → <strong>液冷成为大集群默认</strong>(采购谈判时&quot;节点功率密度&quot;是硬参数)</li>
+</ul>
+<p><strong>MTTR 目标(生产参考)</strong>:节点故障检测 &lt; 1min(heartbeat + NCCL watchdog),调度重建 &lt; 5min,模型加载 + 预热 5-15min(按模型规模)→ <strong>单节点故障的容量损失窗口 ~10-20min</strong>,SLO 设计必须含这个窗口(Ch29 案例 9)。</p>
+<h2 id="s3">19.3 集群级负载均衡</h2>
+<p><strong>全局请求路由(多副本之上的网关层)</strong>:</p>
+<ol>
+<li><strong>前缀感知一致哈希</strong>:对 prompt 的前缀(首 N token 哈希)做 hash ring → 相同前缀落同一副本 → <strong>prefix cache 命中率最大化</strong>(Ch5:命中 = 跳过 prefill,TTFT 直降一个数量级);环上加虚拟节点做负载均衡</li>
+<li><strong>副本级负载</strong>:在哈希基础上叠加&quot;副本队列深度/预估剩余 KV 余量&quot;的偏移(软亲和:前缀命中且副本不过载才走,否则换最近副本)</li>
+<li><strong>MoE 热 expert 路由</strong>(Ch16 §16.3):副本上报 expert 占用向量 → 路由把请求导向&quot;有富余热 expert 容量&quot;的副本——把 expert 均衡抬到请求级</li>
+<li><strong>SLO 分级</strong>:高优先级池(独享副本)与普通池(共享副本)分路由(Ch29 案例 6 的多租户隔离)</li>
+</ol>
+<p><strong>autoscaling(队列信号驱动,KEDA 类)</strong>:</p>
+<ul>
+<li><strong>信号</strong>:waiting 队列深度(主)、TTFT p95 vs SLO(主)、GPU util(辅,Ch10 踩坑框:util 不区分 roof)</li>
+<li><strong>粒度</strong>:以 gang 副本为单位扩缩(整节点);<strong>扩容前置时间 = 节点调度 + 模型加载 + 预热</strong>(70B 级 ~分钟,671B MoE 级 ~10min+)→ <strong>反应式扩容永远追峰值</strong>,生产用&quot;流量预测(历史曲线)+ 提前扩容&quot;</li>
+<li><strong>缩容滞后(hysteresis)</strong>:避免锯齿——缩容条件比扩容条件严格(如队列 &lt; 阈值持续 10min 才缩)</li>
+</ul>
+<h2 id="s4">19.4 成本与效率</h2>
+<p><strong>$/百万 token 模型(必须会手算)</strong>:</p>
+<pre><code>$/M tokens = (卡数 × $/card-hour) ÷ (实测 goodput tok/时 ÷ 10⁶)
+          = 卡数 × $/card-hour × 278 ÷ goodput(tok/s)    # 278 = 10⁶/3600
+</code></pre>
+<p>手算(示例,估算):70B TP8 单副本,H100 $2/card-hour(估算),实测吞吐 4000 tokens/s(Ch2 压测,含 60% 利用率修正)→
+= (8 × 2) / (4000 × 3600 / 1e6) = 16 / 14.4 ≈ <strong>$1.1 / 百万 token</strong>。
+两个修正项常被漏:① <strong>利用率</strong>(名义峰值吞吐 → 实测,通常打 5-8 折:调度间隙、混合负载、抢占);② <strong>峰谷</strong>(夜间低负载的空闲卡也是成本 → 混部或缩容)。</p>
+<p><strong>SM 活跃率(效率看板主指标)</strong>:DCGM <code>SM Active</code> 的时间加权平均——decode 服务典型 40-70%(低),prefill 重负载 80%+;与 $/M token 做回归,识别&quot;花了钱没算力&quot;的时段(Ch20 的 L3 层)。</p>
+<p><strong>混部与抢占(推理/训练共用集群)</strong>:</p>
+<ul>
+<li>优先级:推理 SLO 副本 &gt; 短任务推理 &gt; 训练 gang;训练任务可被<strong>整体抢占</strong>(gang 归还,Ch14 §14.4)</li>
+<li>被抢占的推理请求 = Ch6 的 preemption(recompute/swap 二选一)——<strong>混部集群必须把抢占代价计入 SLO 预算</strong></li>
+<li>隔离手段:小模型/多租户用 <strong>MIG</strong>(Multi-Instance GPU,硬件分区;H100 可切 7 实例,硬件级带宽/容量隔离)——注意 MIG 切分后 NVLink 受限,<strong>MIG 实例内不做 TP</strong></li>
+<li>成本口径:混部后&quot;有效 $/card-hour&quot;下降(空闲时段被训练利用)→ 财务口径 $/M token 用<strong>加权利用率</strong>重算</li>
+</ul>
+<blockquote>
+<p><strong>踩坑框:&quot;我们 GPU util 90%,成本已经很低了&quot;</strong>
+三个反问:① util 在哪个 roof 上(Ch10 踩坑框)?② $/M token 的利用率修正是按<strong>峰值名义</strong>还是<strong>实测吞吐</strong>算的?③ 峰谷时段谁在烧钱?util 高但 $/M token 不降 = 算力花在低算术强度的活上(小 batch decode 未合批),回 Ch1/Ch6 查调度。</p>
+</blockquote>
+<h2 id="s5">动手</h2>
+<p><strong>实验 19.1(半天)</strong>:集群利用率看板(DCGM + Grafana,Ch23 复用):</p>
+<ol>
+<li>指标:每卡 SM Active、功耗/时钟、NVLink 流量、IB 吞吐(每口)、KV pool 占用(vLLM metrics)</li>
+<li>叠加请求级数据:每秒请求数、TTFT/TPOT p95 曲线</li>
+<li>标注三个时段(高峰/低谷/故障演练),练习&quot;从看板读出瓶颈&quot;(Ch20 L1 的入门版)</li>
+</ol>
+<h2 id="s6">章末自测</h2>
+<ol>
+<li>&quot;该买什么卡&quot;四步决策;H200 相对 H100 到底买的是什么?</li>
+<li>gang 调度下 1 节点挂掉损失什么?为什么备用必须按&quot;整节点&quot;计?</li>
+<li>前缀感知路由为什么能降 TTFT(接 Ch5)?亲和性与负载均衡怎么权衡?</li>
+<li>手算 $/M token(自拟参数),并说明两个常漏的修正项</li>
+<li>[进阶]混部集群里,被抢占的推理请求付出什么代价?MIG 能隔离什么、不能做什么?</li>
+</ol>
+<h2 id="s7">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-D34~D38 与 Ch29 多数案例:&quot;H100 vs H200 你的部署怎么选?&quot;&quot;集群挂一节点后容量怎么算?&quot;&quot;$/M token 怎么建模?&quot;</li>
+<li>本章是 Ch29 案例 10(容量与成本规划)的直接框架。</li>
+</ul>
+<footer><a href="ch18.html">上一篇</a><a href="ch20.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

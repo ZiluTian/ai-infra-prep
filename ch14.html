@@ -1,0 +1,165 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>并行策略总览与决策 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="13"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">14.1 每种策略一张卡片</a><a href="#s2">14.2 通信量公式(本章定量核心)</a><a href="#s3">14.3 决策框架(决策树)</a><a href="#s4">14.4 [进阶] 多维并行与 gang 调度</a><a href="#s5">动手</a><a href="#s6">章末自测</a><a href="#s7">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="13"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 14 章 并行策略总览与决策</h1>
+<blockquote>
+<p>难度 ★★★ | 目标 ~25 页 | 前置:Ch1、Ch3(荐)
+分层:14.1-14.3 [基础];14.4 [进阶]。</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>对 TP / PP / DP / EP / SP / CP 各给出一张&quot;卡片&quot;:切什么、通信模式、延迟特性、故障域</li>
+<li>推导并手算 TP all-reduce、EP all-to-all、PP 点对点三类通信量</li>
+<li>用决策树为&quot;模型规模 × 上下文 × 负载&quot;选并行组合(含 70B / 671B MoE / 1M 上下文三个工作例)</li>
+<li>[进阶]说清多维并行(DP × (TP+EP) × CP)的层级关系与 gang 调度</li>
+</ol>
+</blockquote>
+<h2 id="s1">14.1 每种策略一张卡片</h2>
+<table>
+<thead>
+<tr>
+<th>策略</th>
+<th>切什么</th>
+<th>通信模式</th>
+<th>延迟特性</th>
+<th>故障域</th>
+<th>主要用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>TP</strong></td>
+<td>层内权重(列/行切)</td>
+<td>每层 2 次 all-reduce(或 all-gather + reduce-scatter)</td>
+<td>低延迟、高频 → <strong>限节点内 NVLink</strong></td>
+<td>单节点</td>
+<td>稠密大模型节点内切分</td>
+</tr>
+<tr>
+<td><strong>PP</strong></td>
+<td>层间(前 N 层 / 后 M 层)</td>
+<td>点对点 send/recv(激活前向)</td>
+<td>小消息 × 少次;有 <strong>bubble</strong>(流水线空转:下游 stage 等上游激活到达,Ch17 §17.1)、怕 straggler</td>
+<td>可跨机</td>
+<td>跨机稠密大模型、MoE</td>
+</tr>
+<tr>
+<td><strong>DP</strong></td>
+<td>整模型复制</td>
+<td>推理期<strong>副本间零通信</strong>(KV 独立)</td>
+<td>各副本独立</td>
+<td>单副本</td>
+<td>过载削峰、小模型扩容</td>
+</tr>
+<tr>
+<td><strong>EP</strong></td>
+<td>MoE expert 分布</td>
+<td>all-to-all ×2/层(dispatch + combine)</td>
+<td>decode 延迟主导、prefill 带宽主导</td>
+<td>EP 组</td>
+<td>MoE(Ch13/16)</td>
+</tr>
+<tr>
+<td><strong>SP</strong></td>
+<td>序列维激活(层内)</td>
+<td>all-to-all(Ulysses)或 P2P(ring)</td>
+<td>随序列长增长</td>
+<td>TP 组内</td>
+<td>长上下文 / 训练(Megatron)</td>
+</tr>
+<tr>
+<td><strong>CP</strong></td>
+<td>序列维 attention(ring)</td>
+<td>KV 环状 P2P 轮转</td>
+<td>长 prefill 专用</td>
+<td>CP 组</td>
+<td>1M 上下文 prefill(Ch17)</td>
+</tr>
+</tbody></table>
+<p>一句话记忆:<strong>TP 切权重(每层都通信)、PP 切层(只在边界通信)、DP 不切(零通信)、EP 切 expert(每层两次 all-to-all)、SP/CP 切序列(通信随 N 涨)</strong>。</p>
+<blockquote>
+<p><strong>集合通信四件套速查</strong>(Ch15/18 详解):<strong>all-reduce</strong> = 各 rank 发自己的值,求和后每个 rank 都拿到和(TP 层内,Ch15);<strong>all-gather</strong> = 各 rank 发自己的分片,每个 rank 拿到完整数据(序列并行,Ch15 §15.2);<strong>reduce-scatter</strong> = all-gather 的&quot;反向&quot;:求和后每个 rank 只拿属于自己的一段(Ch15 §15.2);<strong>all-to-all</strong> = 每个 rank 给每个对端发不同的分片(MoE dispatch/combine,Ch13)。一句话:all-reduce&quot;人人拿到和&quot;、all-gather&quot;人人拿到全部&quot;、reduce-scatter&quot;人人拿到和里自己那段&quot;、all-to-all&quot;洗牌&quot;。</p>
+</blockquote>
+<h2 id="s2">14.2 通信量公式(本章定量核心)</h2>
+<p><strong>TP all-reduce</strong>(每层 2 次:attention 输出投影后 + MLP 下投影后;Ch15 详述):</p>
+<pre><code>(14-1) 单次 all-reduce 消息 ≈ bs × seq × hidden × bytes
+       每步总量 ≈ layers × 2 × 该消息
+</code></pre>
+<p>手算(70B,hidden 8192,decode bs=1,FP16):单次 = 8192 × 2B = <strong>16 KB</strong>;每步 = 80 层 × 2 × 16KB = <strong>2.5 MB</strong>。</p>
+<ul>
+<li>NVLink(900GB/s,ring 算法系数 ~2(N-1)/N ≈ 1.75):纯传输 ≈ 2.5MB ÷ (0.9×900GB/s) ≈ 3μs,加小消息延迟地板 → <strong>每步 ~50-100μs 量级</strong>(TP8,实测依拓扑)</li>
+<li>(2(N-1)/N 系数来源:ring all-reduce = N−1 个 reduce 阶段 + N−1 个 gather 阶段,每阶段消息 = 总量/N,每 rank 总收发 ≈ 2×(N−1)/N × 总量 → 大消息下 nccl-tests 的 busbw 趋近 2(N−1)/N × 链路带宽,判读必须用 busbw 而非 algbw,Ch18 §18.4)</li>
+<li>跨机 IB(50GB/s):×18 → <strong>每步 1-2ms 量级</strong>——decode step 若只有 ~5ms,通信占 20-40% → <strong>&quot;TP 不宜跨机、TP ≤ NVLink 域(≤8)&quot;的定量根据</strong></li>
+</ul>
+<p><strong>EP all-to-all</strong>(Ch13 (13-1)):</p>
+<pre><code>总发送 ≈ batch × seq × topk × hidden × bytes;每对链路 ≈ 总量 / (N−1)
+</code></pre>
+<p>手算:671B MoE、EP8、decode batch 64、top-8、hidden 7168、FP16 → 每层 7.3MB(Ch13),对 IB 是延迟主导、对节点内 NVLink 是几十 μs 量级。</p>
+<p><strong>PP 点对点</strong>(每过一个阶段边界一次;单请求 decode):</p>
+<pre><code>(14-2) 每边界 ≈ micro_bs × hidden × bytes;每步 ≈ (stages−1) × 该消息
+</code></pre>
+<p>手算:PP8、hidden 8192、bs=1 → 7 × 16KB = <strong>112 KB/步</strong>——量很小,但<strong>串行 7 跳延迟</strong>(每跳 μs 级)+ 单请求时的 bubble(Ch17):PP 的代价不是带宽,是<strong>跳数延迟与 straggler 放大</strong>。</p>
+<pre><code>bubble 小图(PP2、单请求):
+  stage1: [ 计算 ────── ][ 等待 ············ ]
+  stage2: [ 等待 ············ ][ 计算 ────── ]
+           ↑ 空转 = bubble;micro-batch 切细后各 stage 的计算/等待错峰,
+             bubble 占比 ≈ (stages−1)/micro_bs(Ch17 §17.1)
+</code></pre>
+<p><strong>汇总口诀</strong>:</p>
+<ul>
+<li>TP:小消息 × 每层 2 次 × 低延迟要求 → 只能 NVLink</li>
+<li>EP:消息随 batch 变,decode 延迟主导、prefill 带宽主导</li>
+<li>PP:小消息 × 少次 × 跨机可承受 → 代价在跳数与 bubble</li>
+<li>DP:推理期零通信 → 扩容最便宜</li>
+</ul>
+<h2 id="s3">14.3 决策框架(决策树)</h2>
+<pre><code>Q1: 单节点装得下吗?(Ch3 容量公式,先算 KV 余量)
+├─ 装得下(稠密) → TP ≤ 8(NVLink 域内);多副本 DP 扩容量
+│  装得下(MoE)  → 节点内 EP(×TP,见 Ch16)
+└─ 装不下(跨机)
+   ├─ MoE → EP 为主(expert 天然可切,通信可承受)+ attention 侧 TP(EP×TP 混合)
+   ├─ 稠密 → PP(跨机,付 bubble)或 跨机 TP(极不推荐,14.2 的 ×18)
+   └─ 装得下但过载 → 先 DP 加副本(零通信),再加卡
+Q2: 上下文 100K+?
+└─ prefill:CP / SP(切序列);decode:KV 随 TP/CP 分布(Ch17)
+   典型形态:P/D 分离(Ch9),prefill 集群 CP,decode 集群 TP
+Q3: 多 SLO / 过载?
+└─ 多池 DP + 请求路由(Ch19);必要时 P/D(Ch9)
+</code></pre>
+<p><strong>三个工作例(面试标准答案)</strong>:</p>
+<ol>
+<li><strong>70B 稠密、8K 上下文、高并发 chat</strong> → 单节点 <strong>TP8</strong>,FP8 KV 抬并发(Ch3/5),<strong>DP 多副本</strong>扩容;P/D 暂不需要(短上下文,Ch9 判据)</li>
+<li><strong>671B MoE(V3/R1)、128K 上下文、高并发</strong> → <strong>DP × (attention TP8 + expert EP 跨节点)</strong>:节点内 NVLink 做 attention TP 与 intra-node dispatch,跨节点 RDMA 做 expert EP(Ch16 §16.4 生产形态)</li>
+<li><strong>1M 上下文 prefill 主导(长文档 RAG)</strong> → <strong>prefill-only CP 集群</strong>(Ch17:CP8-16,prefill 切序列)+ decode TP8 池 + P/D 分离(Ch9 案例)</li>
+</ol>
+<h2 id="s4">14.4 [进阶] 多维并行与 gang 调度</h2>
+<p><strong>多维并行的层级关系(必须说清&quot;谁包谁&quot;)</strong>:</p>
+<pre><code>DP(副本级,零通信)
+ └─ 副本内:
+     ├─ attention: TP(节点内 NVLink)
+     ├─ expert:   EP(可跨节点 RDMA)
+     └─ 长 prefill: CP(序列维,可跨节点)
+</code></pre>
+<p>关键约束:<strong>TP 必须落在 NVLink 域内(≤8)</strong>;EP 可以跨节点(all-to-all 走 RDMA);CP 跨节点时 KV 轮转走 P2P(RDMA);三者通信域不同,排布时<strong>节点是基本单元</strong>——一个节点内塞满 TP 域,节点间才谈 EP/CP/DP。DeepSeek 系生产形态就是&quot;节点内 TP8(attention)+ EP(跨节点 expert)+ DP(多副本)&quot;。</p>
+<p><strong>gang 调度(K8s + Volcano)</strong>:</p>
+<ul>
+<li>一个并行组(TP8 = 1 节点 8 卡;EP64 = 8 节点)必须<strong>整组分配</strong>,partial 分配无意义——TP8 少一张卡,整个组不可用</li>
+<li><strong>故障域</strong>:节点挂 = 整个并行组挂(TP/EP/CP 状态都跨卡)。DP 数 = 副本数,挂 1 节点丢 1 副本容量;生产决策必须含&quot;挂 1 节点后的剩余容量 vs SLO&quot;(Ch23/Ch29 案例 9)</li>
+<li>抢占与混部:gang 组整体抢占、整体归还(Ch19 §19.4);训练/推理混部时,推理 gang 组通常<strong>不可被训练抢占</strong>(SLO 优先级)</li>
+</ul>
+<h2 id="s5">动手</h2>
+<p><strong>实验 14.1(30 分钟)</strong>:<code>labs/comm_planner.py</code> 通信量计算器:</p>
+<pre><code class="language-bash">python labs/comm_planner.py --hidden 8192 --layers 80 --tp 8 --bs 1     # 70B TP8 每步通信
+python labs/comm_planner.py --hidden 7168 --ep 8 --topk 8 --batch 64   # 671B MoE EP8
+python labs/comm_planner.py --hidden 8192 --pp 8 --bs 1                # PP8
+</code></pre>
+<p>任务:为 70B 在 TP2 / TP4 / TP8 下各算每步通信量与 NVLink/IB 两档延迟,验证&quot;通信超线性&quot;(TP 翻倍 → 层内消息不变但 ring 跳数 + 延迟地板增长)。</p>
+<h2 id="s6">章末自测</h2>
+<ol>
+<li>六张卡片各一句话:TP/PP/DP/EP/SP/CP 分别切什么、通信模式、什么场景用</li>
+<li>手算:70B TP8 每步 all-reduce 总量;NVLink 与 IB 两档下各是多少 μs/量级?</li>
+<li>&quot;TP 不宜跨机&quot;的定量根据(14.2 数字链)</li>
+<li>671B MoE 为什么是 &quot;EP×TP&quot; 混合而不是纯 TP 或纯 EP?</li>
+<li>[进阶]gang 调度下&quot;一个节点挂掉&quot;损失什么?DP 数与故障容量什么关系?</li>
+</ol>
+<h2 id="s7">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-D01~D06:&quot;怎么定 TP/PP/EP?&quot;&quot;推导 TP 通信量&quot;&quot;MoE 为什么选 EP 跨节点&quot;</li>
+<li>本章决策树是 Ch29 全部 10 个案例的起点(每个案例第一步都是画这棵树)。</li>
+</ul>
+<footer><a href="ch13.html">上一篇</a><a href="ch15.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

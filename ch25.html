@@ -1,0 +1,107 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>实验一:70B 稠密模型部署调优 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="24"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">25.0 实验总览(单变量控制,共 7 组)</a><a href="#s2">25.1 基线(vLLM TP8 默认参数)</a><a href="#s3">25.2 参数调优矩阵(4 旋钮,单变量)</a><a href="#s4">25.3 Prefix Caching(50% 复用负载)</a><a href="#s5">25.4 Chunked Prefill(长短混合)</a><a href="#s6">25.5 Speculative Decoding(batch 扫描)</a><a href="#s7">25.6 瓶颈分析(nsys 拆解)</a><a href="#s8">25.7 交付物:&quot;70B 生产级调优报告&quot;(模板)</a><a href="#s9">章末自测</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="24"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 25 章 实验一:70B 稠密模型部署调优</h1>
+<blockquote>
+<p>难度 ★★★★ | 目标 ~25 页 | 前置:Ch5、Ch6、Ch24
+硬件:8×H100(最低 4×A100-80G,结果外推时标注)
+每步统一格式:命令 → 期望结果 → 常见失败模式 → 思考题。</p>
+<p><strong>交付物</strong>:&quot;70B 生产级调优报告&quot;(模板见末节,可直接进简历)。</p>
+</blockquote>
+<h2 id="s1">25.0 实验总览(单变量控制,共 7 组)</h2>
+<pre><code>基线 → 参数矩阵(4 旋钮)→ prefix cache → chunked prefill → 投机解码 → 瓶颈分析 → 报告
+原则:每次只改一个变量;负载固定(Ch2 模板);每组记录表 + 1 句结论
+</code></pre>
+<p><strong>负载定义(全程不变,<code>labs/bench_load.py</code> 生成)</strong>:</p>
+<ul>
+<li>短对话:输入 512 / 输出 256,80%</li>
+<li>长文档:输入 8K / 输出 512,20%</li>
+<li>并发梯度:batch 目标 16 / 64 / 128(控制到达率)</li>
+<li>前缀复用(§25.3 专用):50% 请求共享同一 4K 系统前缀</li>
+</ul>
+<h2 id="s2">25.1 基线(vLLM TP8 默认参数)</h2>
+<pre><code class="language-bash">vllm serve Qwen/Qwen2.5-70B-Instruct --tensor-parallel-size 8 \
+  --port 8000 &amp;                          # 全部默认:gpu_mem_util 0.9, block 16, chunked prefill 默认开(v1,Ch6 §6.3)
+python labs/bench_load.py --base-url http://localhost:8000/v1 --model Qwen2.5-70B-Instruct --profile mixed --duration 300
+</code></pre>
+<p><strong>期望结果</strong>:权重 140GB FP16(TP8 每卡 17.5GB)+ KV 池 ~52GB/卡(Ch3 例 3-1 同款口径:72−17.5−2);短对话 TPOT ~10-15ms、TTFT p95 &lt; 1s(batch 64);记录<strong>全部</strong>指标进记录表 #1。</p>
+<p><strong>常见失败模式</strong>:启动 OOM(70B FP16 权重 140GB + KV:4×A100-40G 共 160GB 装不下 → 换 <code>--quantization fp8</code> 或 80G 卡);NCCL 初始化慢(正常,首次 ~1-3min);首请求慢(冷启动预热,压测前 warm-up 10 条)。</p>
+<p><strong>思考题</strong>:基线的 decode 处于哪个 roof(用 Ch10 公式算 AI)?哪个指标最可能先触顶(KV 池 vs 算力)?</p>
+<h2 id="s3">25.2 参数调优矩阵(4 旋钮,单变量)</h2>
+<table>
+<thead>
+<tr>
+<th>旋钮</th>
+<th>扫描</th>
+<th>看什么指标</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>max_num_seqs</code></td>
+<td>128 / 256 / 512</td>
+<td>吞吐 ↑ 至何时 TPOT p99 恶化;KV 使用率</td>
+</tr>
+<tr>
+<td><code>gpu_memory_utilization</code></td>
+<td>0.85 / 0.90 / 0.95</td>
+<td>KV 池大小 → 并发上限;0.95 时激活 OOM 风险(Ch21)</td>
+</tr>
+<tr>
+<td><code>max_num_batched_tokens</code></td>
+<td>2048 / 8192 / 32768</td>
+<td>长短混合下 TPOT p99(chunk 效应,Ch6)</td>
+</tr>
+<tr>
+<td><code>block_size</code>(kv)</td>
+<td>16 / 32 / 64</td>
+<td>碎片率、KV 命中率(Ch5 §5.2);一般差异 &lt;2%,<strong>验证&quot;默认值通常不是瓶颈&quot;</strong></td>
+</tr>
+</tbody></table>
+<p>每组 120s 压测(同负载),记录表 #2-#5。<strong>期望结果</strong>:max_num_seqs 与 batch 预算是<strong>主收益项</strong>(吞吐 +20-50% 常见);block_size 差异微小。<strong>思考题</strong>:为什么 block_size 64 的&quot;理论碎片减半&quot;没体现?(答案方向:碎片在 paged 体系里已被 block 化吸收,见 Ch5 §5.2)</p>
+<h2 id="s4">25.3 Prefix Caching(50% 复用负载)</h2>
+<pre><code class="language-bash"># 开:--enable-prefix-caching
+# 负载:50% 请求共享 4K 系统前缀(§25.0),其余 50% 随机前缀
+python labs/bench_load.py --base-url http://localhost:8000/v1 --model Qwen2.5-70B-Instruct --profile prefix50 --duration 300
+</code></pre>
+<p><strong>期望结果</strong>:TTFT p95 降 <strong>40-70%</strong>(复用部分跳过 prefill,Ch5 §5.4);vLLM metrics 前缀命中率 = <code>vllm:prefix_cache_hits / (vllm:prefix_cache_hits + vllm:prefix_cache_misses)</code> ≈ 50% 附近;吞吐同比例升。
+<strong>常见失败模式</strong>:命中率远低预期——检查请求前缀是否<strong>逐字节相同</strong>(温度参数/时间戳进了 prompt 就全 miss);流式客户端把每轮对话全量重发(命中的是整段,设计问题不是引擎问题)。
+<strong>思考题</strong>:命中率 50% 时,decode 侧吞吐为什么也会涨?(提示:prefill 算力释放 → 排队减少 → 调度更顺,Ch20 L2 分段验证)</p>
+<h2 id="s5">25.4 Chunked Prefill(长短混合)</h2>
+<pre><code class="language-bash"># v1 下 chunked prefill 默认开;本节&quot;对照&quot;= 关它(`--no-enable-chunked-prefill`)与默认开对比
+# 扫描 --max-num-batched-tokens 2048/8192/32768
+# 负载:§25.0 混合(80% 短 + 20% 8K 长)
+</code></pre>
+<p><strong>期望结果</strong>:开 chunked 前,长请求进入时<strong>所有在跑请求 TPOT 尖刺</strong>(Ch20 案例 C 复现);开 chunked 后 TPOT p99 回落 ~50-80%,代价:短请求 TTFT 略升(与长请求共享步)。
+<strong>常见失败模式</strong>:chunk 太大(32K)→ 尖刺仍在;太小(2K)→ 长请求 TTFT 恶化 + 调度碎片。<strong>思考题</strong>:你的负载输入/输出比 8:1 还是 1:8,分别选多大 chunk?(方向:输入重 → 大 chunk 摊 prefill;输出重 → 小 chunk 保 decode 步时)</p>
+<h2 id="s6">25.5 Speculative Decoding(batch 扫描)</h2>
+<pre><code class="language-bash"># 方案 A(n-gram,免训练):--speculative-config &#39;{&quot;method&quot;:&quot;ngram&quot;,&quot;num_speculative_tokens&quot;:5}&#39;
+# 方案 B(有 EAGLE 权重):method=eagle
+# batch 扫描:1 / 8 / 32 / 128,各 120s
+</code></pre>
+<p><strong>期望结果(验证 Ch7 §7.4 预测)</strong>:batch 1 → 1.5-3×(负载自重复高时 n-gram α 高);batch 32 → ~1.1-1.5×;batch 128 → ~1.0×(甚至 &lt;1)。<strong>画&quot;加速比 vs batch&quot;曲线</strong>——这张图就是 Ch28-B 题&quot;投机解码什么时候失效&quot;的实证。
+<strong>常见失败模式</strong>:α 异常低(&lt;0.3)→ 检查负载类型(高熵任务 n-gram 无效,换 EAGLE);接受长度恒为 0 → draft 配置与模型不匹配(词表/家族)。
+<strong>思考题</strong>:n-gram 在&quot;代码补全&quot;负载上 α 为什么可能 &gt; 小模型 draft?</p>
+<h2 id="s7">25.6 瓶颈分析(nsys 拆解)</h2>
+<pre><code class="language-bash"># 稳态负载下:nsys profile --trace=cuda,nvtx -o /tmp/exp1 --duration 120
+# 拆解:一个 decode 步与一个 prefill 步的 kernel 组成
+#   decode 步: GEMV/GEMM 时间、attention、通信(all-reduce)、gap、launch 段
+#   prefill 步: GEMM 占比、FA 占比、通信占比
+</code></pre>
+<p><strong>期望结果(量级)</strong>:decode 步 GEMM ~60-70% + attention ~15% + all-reduce ~10-15% + 其余;prefill 步 GEMM+FA ~85%+。ncu 抽 decode GEMV:Memory SOL 应 70-90%(Ch20 §20.3)。<strong>若 all-reduce 占比 &gt;25% → 回 Ch15/18 查拓扑与 NCCL</strong>。
+<strong>思考题</strong>:用 Ch10 roofline 把 decode GEMV 的 AI 画上图——你测的 SOL 离 roof 还有多少?剩余空间归因(量化?occupancy?)</p>
+<h2 id="s8">25.7 交付物:&quot;70B 生产级调优报告&quot;(模板)</h2>
+<pre><code class="language-markdown"># 70B 稠密模型部署调优报告
+1. 环境: 硬件(卡型/拓扑/网络)、软件版本矩阵(§24 快照)
+2. 负载: 长短混合 + 50% 前缀复用,并发 16/64/128(复现命令)
+3. 调优记录表: #1 基线 → #N 最优配置(每行: 变化/吞吐/TTFT 分位/TPOT 分位/KV/结论)
+4. 最优配置(完整命令行): 吞吐 vs 基线 +X%, TTFT p95 -Y%, TPOT p99 +Z%(代价明示)
+5. 瓶颈分析: nsys 拆解图 + roofline 判读(Ch20 五段式: 症状→假设→证据→修复→回归)
+6. 未解决项: (如 TPOT p99 尖刺 → 指向 Ch22 的方法)
+</code></pre>
+<p><strong>面试用法(Ch30 预告)</strong>:这份报告 = 一个完整项目。讲的顺序:<strong>负载定义(不是随便压测)→ 单变量方法 → 收益排序(哪个旋钮值多少)→ 瓶颈证据(roofline)→ 剩余问题(诚实)</strong>。</p>
+<h2 id="s9">章末自测</h2>
+<ol>
+<li>四个调优旋钮各影响什么资源(KV 池/步时/碎片)?哪个最可能&quot;改了没变化&quot;?</li>
+<li>prefix cache 命中率 50% 时,TTFT 降 40-70% 的数学来源(Ch5)</li>
+<li>chunked prefill 的&quot;收益-代价&quot;交换是什么?chunk 大小的负载依赖?</li>
+<li>画出你的&quot;投机加速比 vs batch&quot;曲线并解释拐点(Ch7 三条件)</li>
+<li>nsys 拆解里,decode 步 gap &gt; 30% 时你的下一步动作?</li>
+</ol>
+<footer><a href="ch24.html">上一篇</a><a href="ch26.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

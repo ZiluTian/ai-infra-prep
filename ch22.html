@@ -1,0 +1,134 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>长尾延迟治理 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="21"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">22.1 长尾来源清单(含指纹)</a><a href="#s2">22.2 p99 定位方法</a><a href="#s3">22.3 缓解 playbook(三档,按成本递增)</a><a href="#s4">22.4 SLO 工程</a><a href="#s5">动手</a><a href="#s6">章末自测</a><a href="#s7">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="21"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 22 章 长尾延迟治理</h1>
+<blockquote>
+<p>难度 ★★★★★ | 目标 ~25 页 | 前置:Ch20
+注:整章 [进阶];路线 A 读者读 22.1-22.2(来源清单 + 定位法)即可。</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>默写长尾来源清单(七类),并对每类给出&quot;指纹特征&quot;(在 p99 分布里长什么样)</li>
+<li>用&quot;异常请求 trace × 系统事件时间对齐&quot;定位一个 p99 尖刺</li>
+<li>给出架构级 / 调度级 / 过载级三档缓解 playbook,并说清各自的代价</li>
+<li>设计 SLO 工程:定义、burn rate 告警、SLO-aware 扩容</li>
+</ol>
+</blockquote>
+<h2 id="s1">22.1 长尾来源清单(含指纹)</h2>
+<table>
+<thead>
+<tr>
+<th>来源</th>
+<th>机制</th>
+<th>指纹(在指标里长什么样)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>抢占重算</strong></td>
+<td>KV 被抢占,重新 prefill</td>
+<td>个别请求总时长 ≫ 同长度正常请求;<code>num_preempted</code> 与尖刺时刻对齐</td>
+</tr>
+<tr>
+<td><strong>长 prefill 阻塞</strong></td>
+<td>大 chunk prefill 占步时间</td>
+<td>尖刺<strong>成批出现</strong>(同一步里所有 decode 请求一起慢);TTFT 同时恶化</td>
+</tr>
+<tr>
+<td><strong>通信 straggler</strong></td>
+<td>NVLink 降级 / PFC / 热 expert 卡(Ch16/18)</td>
+<td>p99 点状、<strong>无负载相关性</strong>(轻载也尖刺);NCCL 段偶发 ×10</td>
+</tr>
+<tr>
+<td><strong>clock/power throttle</strong></td>
+<td>温度/功耗墙降频(Ch20 DCGM)</td>
+<td>尖刺<strong>同时刻全副本</strong>(机房散热/电力事件);DCGM throttle 原因非空</td>
+</tr>
+<tr>
+<td><strong>GC/调度停顿</strong></td>
+<td>CPU 侧长停顿(tokenize 大文本、python GC)</td>
+<td>GPU 大 gap + CPU 活动;与&quot;大 prompt 请求&quot;相关</td>
+</tr>
+<tr>
+<td><strong>MoE 热 expert</strong></td>
+<td>热 expert 卡 M_e 偏斜(Ch13/16)</td>
+<td><strong>MoE 特有</strong>:尖刺频率 ∝ 热 expert 出现频率;p50 完全正常</td>
+</tr>
+<tr>
+<td><strong>prefix cache 逐出</strong></td>
+<td>热前缀被 LRU 逐出,重算 prefill</td>
+<td>TTFT 尖刺与&quot;前缀热度波动&quot;相关;命中率骤降时刻对齐</td>
+</tr>
+</tbody></table>
+<p><strong>用法</strong>:p99 异常 → 先分&quot;突刺型(点状)&quot;还是&quot;慢性长尾(面状)&quot;(22.2),再按指纹对号入座。<strong>突刺型先查硬件/事件(通信、throttle),慢性型先查负载结构(长请求占比、热 expert、抢占)</strong>。</p>
+<h2 id="s2">22.2 p99 定位方法</h2>
+<p><strong>每请求 trace(数据基础)</strong>:vLLM <code>log_stats</code> / SGLang 调度日志给出每请求的:入队时刻、排队时长、prefill 时长、decode 步序列、完成时刻。<strong>p99 定位 = 找出 p99 的那批请求,逐段与正常请求对比</strong>。</p>
+<p><strong>时间对齐法(核心技巧)</strong>:</p>
+<pre><code>时间轴:  [系统事件日志: NCCL 错误/throttle/抢占/扩容/发布]
+          [每请求分段: 排队 | prefill | decode 步时直方图]
+          [全局: p99 时刻]
+→ 尖刺时刻 ±5s 内,哪个事件/哪段异常?
+</code></pre>
+<p><strong>两个分布判读</strong>:</p>
+<ul>
+<li><strong>p99/p50 比值时序</strong>:比值稳定 1.5-2× = 正常长尾;比值周期性放大 = 周期性事件(发布、GC、批量导入);比值持续爬升 = 慢性问题(碎片、热 expert 累积、配置退化)</li>
+<li><strong>尖刺的&quot;波及面&quot;</strong>:一条请求尖刺 = 请求级(长 prefill/抢占);<strong>同一步所有请求一起尖刺 = 系统级(通信/throttle/大 prefill 入步)</strong>——这个区分一次定位就把范围砍半</li>
+</ul>
+<h2 id="s3">22.3 缓解 playbook(三档,按成本递增)</h2>
+<p><strong>架构级(解决&quot;结构性长尾&quot;)</strong>:</p>
+<ol>
+<li><strong>chunked prefill + P/D</strong>(Ch6/Ch9):长 prefill 不再独占步 → 消除&quot;成批尖刺&quot;的第一档;判据满足时上 P/D(结构级)</li>
+<li><strong>长请求分流</strong>:输入 &gt; 阈值(如 64K)的请求路由到 prefill 集群 / 独立副本(Ch17 §17.3)——<strong>把&quot;最慢的一类请求&quot;物理隔离</strong></li>
+<li><strong>副本隔离(热请求/噪音前缀)</strong>:高频重复前缀(批量任务)单独副本池,避免其 prefill 风暴污染通用池(Ch19 §19.3 的软亲和变体)</li>
+</ol>
+<p><strong>调度级(解决&quot;顺序不公平&quot;)</strong>:</p>
+<ul>
+<li><strong>deadline-aware 调度</strong>(EDF/LLF):按&quot;剩余生成时间 vs SLO deadline&quot;排序,快完成的优先 → 保护 p99 的&quot;短请求&quot;不被长请求压住</li>
+<li>代价:长请求的公平性受损 → 用&quot;优先级池&quot;(Ch29 案例 6)隔离,而不是全局 EDF</li>
+<li><strong>抢占阈值调优</strong>:KV 压力到 X% 才开始抢占(而非 100%),给 decode 留缓冲(Ch21)</li>
+</ul>
+<p><strong>过载级(解决&quot;容量不够&quot;的长尾)</strong>:</p>
+<ul>
+<li><strong>shed 决策器</strong>:队列深度 + 请求预测耗时(输入长度 → prefill 时间估算)→ 超 SLO 预算的请求<strong>拒绝(429)或降级</strong>(降 max_tokens / 换小模型)</li>
+<li>原则:<strong>宁可拒绝 1%,不让 99% 慢</strong>——p99 SLO 的数学含义</li>
+<li><strong>SLO 预算传导</strong>:网关层就按&quot;副本剩余 SLO 预算&quot;分流(哪个副本还能在 deadline 内完成,去哪个)</li>
+</ul>
+<p><strong>MoE 专项(Ch16 §16.3 的长尾视角)</strong>:热 expert 复制(显存换 p99)+ 请求级路由(副本容量上报)。<strong>决策量化:复制热 expert 的代价 = 权重 × 副本数 × 卡数;p99 收益 = straggler 步消除比例——用 22.2 的尖刺频率 × 尖刺幅度估算收益</strong>。</p>
+<h2 id="s4">22.4 SLO 工程</h2>
+<p><strong>SLO 定义(示例,必须带数字)</strong>:</p>
+<pre><code>p95 TTFT &lt; 2s(输入 ≤ 8K 分位)  |  p99 TPOT &lt; 100ms  |  可用性 99.9%(月度)
+分租户: 高优池 p95 TTFT &lt; 800ms(独享副本), 普通池 p95 TTFT &lt; 2s
+</code></pre>
+<p><strong>SLO burn rate(告警设计,Google SRE 口径)</strong>:</p>
+<ul>
+<li>燃烧率 = SLO 违反速率 / 预算速率(如 5 分钟内烧掉月度预算的 5% = 快速燃烧)</li>
+<li>双窗口告警:<strong>快速燃烧(5min 窗,5%)→ 页人(P1);慢速燃烧(1h 窗,0.9%)→ 工单(P2)</strong></li>
+<li>比&quot;固定阈值告警&quot;好在哪:<strong>阈值告警在负载变化时误报/漏报;burn rate 自适应容量</strong>——容量翻倍后,p99 同样恶化烧预算的速度不同,阈值型告警要重调,burn rate 不用</li>
+</ul>
+<p><strong>SLO-aware 扩容(Ch19 §19.3 的深化)</strong>:</p>
+<ul>
+<li>信号:不是&quot;队列深度&quot;(滞后)而是 <strong>预测 SLO 违反率</strong>——队列深度 × 平均剩余时长 vs SLO 预算</li>
+<li>提前量:扩容前置时间(模型加载 ~分钟级,Ch19)→ <strong>在队列爆之前 N 分钟触发</strong>,N = 前置时间 × 2</li>
+<li>回缩:burn rate &lt; 0.1% 持续 30min 才缩(防锯齿)</li>
+</ul>
+<blockquote>
+<p><strong>面试陷阱框:&quot;p99 高,加卡就行&quot;</strong>
+先问:长尾是<strong>结构性</strong>(热 expert/长 prefill/通信)还是<strong>容量性</strong>(排队)?结构性问题加卡 = p99 略降但根因还在(尖刺频率不变),成本翻倍。<strong>22.1 的指纹先做,加卡是最后的手段,且只对&quot;容量型长尾&quot;有效。</strong></p>
+</blockquote>
+<h2 id="s5">动手</h2>
+<p><strong>实验 22.1(半天,多卡)</strong>:注入 straggler 并治理:</p>
+<ol>
+<li>注入:<code>nvidia-smi -lgc</code>(限一张卡 clock)或 NCCL 注入延迟(小包 sleep)→ 测 TP8 p99 恶化幅度(复现 22.1 第 3 行指纹)</li>
+<li>治理对照:关/开 chunked prefill、P/D(若有环境)、热 expert 复制(MoE 模型)→ 各测 p99</li>
+<li>交付物:p99 治理对照表(注入类型 × 手段 × 效果),Ch29 案例 8 的数据基础</li>
+</ol>
+<h2 id="s6">章末自测</h2>
+<ol>
+<li>七类长尾来源的&quot;指纹&quot;各一句话;突刺型 vs 慢性型先查什么?</li>
+<li>&quot;同一步所有请求一起尖刺&quot;意味着什么?与&quot;单请求尖刺&quot;的处置差异?</li>
+<li>三档 playbook 各解决什么(结构/顺序/容量)?各给一个代价</li>
+<li>为什么&quot;加卡&quot;对结构性长尾无效(用尖刺频率/幅度解释)?</li>
+<li>burn rate 告警 vs 固定阈值告警:负载翻倍后各要做什么?</li>
+<li>[进阶]设计一个&quot;预测 SLO 违反率&quot;的扩容触发器(输入:队列深度、平均剩余时长、SLO 预算)</li>
+</ol>
+<h2 id="s7">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-E23~E28:&quot;p99 尖刺怎么排查?&quot;&quot;你们 SLO 怎么定的?&quot;&quot;长尾和容量不够怎么区分?&quot;</li>
+<li>Ch29 案例 6(多租户 SLO 隔离)与案例 8(热 expert 治理)的方法论来源。</li>
+</ul>
+<footer><a href="ch21.html">上一篇</a><a href="ch23.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

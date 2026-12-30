@@ -1,0 +1,139 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>生产部署与运维 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="22"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">23.1 serving 栈</a><a href="#s2">23.2 监控与告警(指标清单)</a><a href="#s3">23.3 [进阶] 容量规划(Ch3 的生产版)</a><a href="#s4">23.4 [进阶] 发布与回归</a><a href="#s5">动手</a><a href="#s6">章末自测</a><a href="#s7">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="22"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 23 章 生产部署与运维</h1>
+<blockquote>
+<p>难度 ★★★★ | 目标 ~30 页 | 前置:Ch20
+分层:23.1-23.2 [基础];23.3-23.4 [进阶]。</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>画出完整 serving 栈(网关 → 路由 → 副本 → 引擎),说清每层的职责边界</li>
+<li>给出生产监控指标清单(TTFT/TPOT 分位、队列、KV、拒绝率、GPU/NCCL),并按 SLO 导向设告警</li>
+<li>用 Ch3 公式做生产版容量规划(流量预测 → 卡数 → 余量 → 成本)</li>
+<li>设计发布流程:性能回归 CI、灰度门禁、自动回滚、kernel/框架 A/B</li>
+</ol>
+</blockquote>
+<h2 id="s1">23.1 serving 栈</h2>
+<pre><code>客户端
+ └─ LLM 网关(自研或开源:Envoy 类 / 专用 LLM 网关)
+     ├─ 路由: 前缀感知哈希 + 副本负载 + SLO 预算(Ch19 §19.3)
+     ├─ 限流: 租户级 QPS/token 预算(过载 shed 的第一层,Ch22 §22.3)
+     ├─ 灰度: 版本影子/切流(§23.4)
+     └─ 重试/去重: 崩溃恢复语义(Ch21 §21.4)
+ └─ 副本(引擎:vLLM/SGLang/TRT-LLM)
+     ├─ 调度器(Ch6): continuous batching + chunked prefill + 抢占
+     ├─ KV 管理(Ch5): paged pool + prefix cache(RadixCache)
+     └─ 算子/并行(Ch10-18)
+ └─ 基础设施: K8s + gang 调度(Ch14)、监控(DCGM/Prometheus)、网络(Ch18)
+</code></pre>
+<p><strong>层职责边界(面试讲架构的骨架)</strong>:</p>
+<ul>
+<li><strong>网关层</strong>知道:租户、SLO 等级、前缀、副本状态;<strong>不知道</strong> token 级调度</li>
+<li><strong>引擎层</strong>知道:batch 构成、KV block、step 时间;<strong>不决定</strong>请求进哪个副本</li>
+<li><strong>反模式</strong>:让引擎做全局路由(它看不到全副本状态)/ 让网关做 token 预算(它看不到 KV 余量)——<strong>信息在哪层,决策就在哪层</strong></li>
+</ul>
+<p><strong>负载均衡策略对比</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>策略</th>
+<th>优点</th>
+<th>缺点</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>least-queued(队列最短)</td>
+<td>简单、抗不均</td>
+<td>忽略前缀亲和 → cache 命中率低</td>
+<td>无前缀复用的负载</td>
+</tr>
+<tr>
+<td><strong>前缀感知 + 软亲和</strong>(Ch19)</td>
+<td>cache 命中 ↑(TTFT ↓ 一个量级)+ 负载均衡</td>
+<td>实现复杂(哈希环 + 状态上报)</td>
+<td>通用(默认选它)</td>
+</tr>
+<tr>
+<td>预测耗时感知(SLO 预算)</td>
+<td>p99 最优(Ch22)</td>
+<td>需要耗时预测模型</td>
+<td>双 SLO 严格场景</td>
+</tr>
+</tbody></table>
+<p><strong>副本管理</strong>:版本标签(模型 + 引擎版本 + 配置指纹三件套,任一变化 = 新版本)、drain(Ch21 §21.4)、健康检查(三层:进程活 → 能算 → <strong>延迟正常</strong>(慢副本要摘流量,不是摘活))。</p>
+<h2 id="s2">23.2 监控与告警(指标清单)</h2>
+<p><strong>请求级(SLO 直接挂钩,必报 p50/p95/p99)</strong>:</p>
+<pre><code>TTFT p50/p95/p99(分输入长度桶: ≤4K / 4-32K / &gt;32K —— 不分桶的 TTFT 没有信息量)
+TPOT p50/p95/p99(即 ITL 均值,Ch2)
+端到端时长 p99、成功率、拒绝率(429 占比 = 过载信号)
+</code></pre>
+<p><strong>系统级(引擎自报)</strong>:队列深度、running batch、KV pool 使用率、prefix cache 命中率、抢占计数、spec decode 接受率(若开,Ch7)</p>
+<p><strong>硬件级(DCGM/NCCL)</strong>:GPU util(辅助,Ch10 踩坑框)、<strong>SM Active + SM clock + throttle 原因</strong>、功耗、NVLink 错误计数、IB 吞吐/错误、ECC/XID</p>
+<p><strong>告警设计(SLO 导向,不是固定阈值)</strong>:</p>
+<ol>
+<li><strong>SLO 燃烧率告警</strong>(Ch22 §22.4):p95 TTFT 预算、p99 TPOT 预算各一套双窗口</li>
+<li><strong>容量告警</strong>:KV 使用率 &gt; 80% 持续 5min(P2);抢占计数 &gt; 0 持续 1min(P2,Ch21)</li>
+<li><strong>硬件告警</strong>:NVLink 错误计数增长(P1,Ch20 案例 B)、throttle 原因非空持续(P2)</li>
+<li><strong>反模式:只报 GPU util</strong>——util 100% 可能是 memory-bound 低效(Ch10),util 低可能是 CPU 瓶颈(Ch20 §20.2)。<strong>告警报&quot;业务坏没坏 + 资源在不在 roof 上&quot;,不报&quot;忙不忙&quot;</strong></li>
+</ol>
+<h2 id="s3">23.3 [进阶] 容量规划(Ch3 的生产版)</h2>
+<p><strong>从流量到卡数(完整链条,必须能白板推)</strong>:</p>
+<pre><code>① 流量预测: req/s 曲线(日峰/谷 + 季节 + 增长,季度口径 Ch29 案例 10)
+② 负载画像: 输入/输出长度分布(分位)→ 每请求 prefill/decode 计算量
+③ 单副本能力(实测,Ch2 压测):
+   - prefill 容量: tokens/s(prefill 池)
+   - decode 容量: 并发数 × (1/TPOT 目标),受 KV pool 上限钳制(Ch3 公式)
+④ 卡数 = ceil(峰值流量 / 单副本能力) × 副本数 × (1 + 余量)
+   余量: 故障域(N/(N-1),Ch19 §19.2)+ 突发(20-40%)+ 灰度(1 个旧版本副本)
+⑤ 成本: 卡数 × $/card-hour × 利用率(Ch19 §19.4)
+</code></pre>
+<p><strong>关键细节(面试区分点)</strong>:</p>
+<ul>
+<li><strong>峰谷策略</strong>:按峰值配 = 夜间 50% 卡烧钱;解法 = 缩容(冷启动成本,Ch19 §19.3)+ 混部(§19.4)</li>
+<li><strong>P/D 配比</strong>:prefill 池 : decode 池 = (输入 token/s 需求) : (输出 token/s 需求),由负载的<strong>输入/输出长度比</strong>决定(Ch9 §9.5)</li>
+<li><strong>余量不是拍脑袋</strong>:故障域余量 = 1 个 gang 组(硬约束);突发余量 = 压测&quot;3× 突发 30min&quot;下 SLO 是否守住(Ch22 shed 是兜底不是常态)</li>
+<li><strong>成本归因</strong>:按租户计费 → 每租户的 token 数 × 该租户的 SLO 等级(高优池成本 &gt; 普通池,Ch19)</li>
+</ul>
+<h2 id="s4">23.4 [进阶] 发布与回归</h2>
+<p><strong>性能回归 CI(nightly,固定负载 + 固定硬件)</strong>:</p>
+<pre><code>nightly: 固定 benchmark 集(3 种负载: 短对话 / 长文档 / 高并发混合)
+         → 指标: 吞吐、TTFT/TPOT p95、KV 命中率
+         → 门禁: 任一指标退化 &gt; 5% 阻断发布(基线 = 上一版本,不是绝对值)
+硬件: 固定节点(排除硬件变量);模型权重固定 commit
+</code></pre>
+<p><strong>灰度与回滚(发布流程)</strong>:</p>
+<ol>
+<li><strong>5% 流量 + SLO 门禁</strong>:新版本副本接 5% 流量,观察 30min-2h(覆盖一个业务小峰)</li>
+<li><strong>门禁指标(自动)</strong>:SLO 燃烧率、错误率、p99、<strong>吞吐/卡</strong>(性能回归的在线版)</li>
+<li><strong>自动回滚</strong>:门禁任一触发 → 流量切回旧版本(网关层切流,秒级);引擎层保留双版本(Ch23.1 的版本三件套)</li>
+<li><strong>kernel/框架升级特殊流程:A/B + shadow</strong><ul>
+<li>A/B:新旧 kernel 各跑 50% 副本,对比在线指标(统计显著性:样本量 = 请求数 × 时长,别只看 10 分钟)</li>
+<li>shadow:新版本<strong>跑但不返回</strong>(影子流量,结果丢弃)→ 零风险验证稳定性,只验证性能</li>
+</ul>
+</li>
+</ol>
+<blockquote>
+<p><strong>踩坑框:&quot;线上灰度没问题,全量就炸&quot;</strong>
+三个经典原因:① 5% 流量没覆盖<strong>长尾负载</strong>(超长上下文/极端 batch 组合只在 5% 之外)→ 灰度流量按<strong>负载类型加权抽样</strong>,不只按请求数;② 灰度副本与全量副本<strong>硬件不同</strong>(老节点/新节点混部)→ 固定灰度节点;③ 回滚不彻底(配置/权重版本与引擎版本错位)→ 版本三件套指纹校验。</p>
+</blockquote>
+<h2 id="s5">动手</h2>
+<p><strong>实验 23.1(半天)</strong>:监控看板(Prometheus + Grafana,接 vLLM metrics,Ch19 看板复用):</p>
+<ol>
+<li>面板:请求级(SLO 分位,分输入长度桶)、系统级(队列/KV/命中率/抢占)、硬件级(SM Active/clock/throttle)</li>
+<li>告警:实现 23.2 的四条(至少 2 条 SLO 燃烧率)</li>
+<li>故障演练:注入 Ch22 的 straggler,验证告警链路端到端 &lt; 5min 触达</li>
+<li>交付物:一套可复用的&quot;生产看板 + 告警&quot;模板(Ch30 简历的&quot;稳定性&quot;素材)</li>
+</ol>
+<h2 id="s6">章末自测</h2>
+<ol>
+<li>serving 栈四层各管什么信息?&quot;信息在哪层,决策就在哪层&quot;举两个反例</li>
+<li>为什么 TTFT 必须分输入长度桶报?</li>
+<li>容量规划链条(流量→卡数)里,&quot;余量&quot;由哪三部分构成?各自怎么定?</li>
+<li>P/D 池配比由什么决定?给一个输入 8K/输出 512 的负载算配比</li>
+<li>灰度&quot;5% 没问题全量炸&quot;的三个原因与对策</li>
+<li>kernel 升级为什么用 A/B + shadow 双流程?各自验证什么?</li>
+</ol>
+<h2 id="s7">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-E29~E33:&quot;灰度怎么判健康?&quot;&quot;容量规划怎么做?&quot;&quot;你们的生产监控长什么样?&quot;</li>
+<li>Ch29 案例 10(容量与成本规划)即 §23.3 的完整展开。</li>
+</ul>
+<footer><a href="ch22.html">上一篇</a><a href="ch24.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

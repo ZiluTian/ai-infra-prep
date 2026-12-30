@@ -1,0 +1,103 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tensor Parallelism 深度 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="14"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">15.1 Megatron TP 布局</a><a href="#s2">15.2 通信模式深究</a><a href="#s3">15.3 [进阶] 通信-计算 Overlap</a><a href="#s4">15.4 [进阶] TP 源码走读</a><a href="#s5">动手</a><a href="#s6">章末自测</a><a href="#s7">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="14"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 15 章 Tensor Parallelism 深度</h1>
+<blockquote>
+<p>难度 ★★★★ | 目标 ~30 页 | 前置:Ch14
+分层:15.1-15.2 [基础];15.3-15.4 [进阶]。</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>写出 Megatron TP 的层内布局(ColumnParallel / RowParallel),说清 GQA 下 kv heads &lt; TP 的处理</li>
+<li>推导&quot;每层 2 次 all-reduce&quot;的完整链路,并解释 all-gather + reduce-scatter 替代(SP)</li>
+<li>用数字解释为什么 TP 不宜 &gt; 8(延迟 × 层数 × 2;NVLink vs IB)</li>
+<li>[进阶]说出通信-计算 overlap 的两种形态与 DeepSeek 的 layerwise overlap</li>
+<li>[进阶]走读 vLLM/SGLang 的 TP 源码:parallel state、all-reduce 封装、forward 中通信位置、与 CUDA graph 的兼容</li>
+</ol>
+</blockquote>
+<h2 id="s1">15.1 Megatron TP 布局</h2>
+<p><strong>两种基础切法</strong>(权重矩阵 <code>Y = X·W</code>):</p>
+<ul>
+<li><strong>ColumnParallel(列切)</strong>:<code>W</code> 按列切 <code>(K, N/tp)</code>;每 rank 乘出 <code>Y</code> 的 1/tp 列 → <strong>输出是切分的(hidden states sharded)</strong>,本层内后续计算可用,但跨层需要通信</li>
+<li><strong>RowParallel(行切)</strong>:<code>W</code> 按行切 <code>(N/tp, K)</code>;输入 <code>X</code> 必须先是切分的,各 rank 算出部分和 → <strong>all-reduce 后输出完整</strong></li>
+</ul>
+<p><strong>标准 Transformer 层的组合(必须会画)</strong>:</p>
+<pre><code>X (完整)
+ └─ QKV 投影: ColumnParallel ──► 每 rank 持 N/tp 个 head 的 qkv(含自己的 kv head 分片)
+      └─ attention 计算: 各 rank 独立(自己的 head 子集)→ O 部分和
+           └─ O 投影: RowParallel ──► [all-reduce #1] ──► 完整残差和
+ └─ MLP: up/gate 投影 ColumnParallel → SiLU×mul → down 投影 RowParallel ──► [all-reduce #2]
+</code></pre>
+<p><strong>每层恰好 2 次 all-reduce</strong>(O 投影后 + down 投影后)——这是 Ch14 (14-1) 公式的结构性来源。</p>
+<p><strong>GQA 的特殊处理</strong>:GQA 的 kv heads 数常 &lt; TP(如 70B:8 个 kv head,TP16 放不下)。工程解:<strong>复制</strong>——让部分 rank 复制持有 kv head(每个 rank 至少 1 个 kv head,多的 rank 拿重复份)。vLLM 在 <code>get_tp_group</code> 构建时按 <code>max(1, num_kv_heads // tp)</code> 分配并补齐;<strong>复制只影响显存(KV 分片冗余),不影响正确性</strong>(相同 kv head 的 attention 结果一致)。MQA(1 个 kv head)下所有 rank 复制同一份。</p>
+<p><strong>显存账(接 Ch3)</strong>:TP 切的是<strong>权重与激活</strong>,KV cache 按 head 切分(k head 落在哪 rank,KV 就在哪 rank)→ KV/卡 ≈ (Ch3 公式) / tp;TP 不改变&quot;每 token 的 KV 总量&quot;,只改变分布。</p>
+<h2 id="s2">15.2 通信模式深究</h2>
+<p><strong>为什么是 2 次、能不能更少?</strong> 不能省:列切后 attention 输出必须合并(O 是行切,部分和)、MLP 同理。但<strong>换形式</strong>可以:</p>
+<p><strong>all-gather + reduce-scatter 替代(Sequence Parallel 的通信形态)</strong>:</p>
+<pre><code>all-reduce(x)  ≡  reduce-scatter(x) + all-gather(result)   (通信量等价)
+</code></pre>
+<p>Megatron SP 的用法:把 <strong>layernorm / dropout 所在的&quot;非 GEMM 段&quot;也按序列维切</strong>到 tp 个 rank——layernorm 的激活显存降到 1/tp,通信总量不变但位置前移/后移,与 GEMM 的流水更解耦。<strong>面试口径:&quot;SP 不是减少通信,是把序列维切进 TP 域,激活显存换布局&quot;</strong>。</p>
+<p><strong>为什么 TP 不宜 &gt; 8(定量,直接引用 Ch14)</strong>:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>每步 all-reduce 传输</th>
+<th>70B 80 层每步总量</th>
+<th>延迟量级</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>TP8, NVLink 900GB/s</td>
+<td>16KB×2×80 = 2.5MB</td>
+<td>~50-100μs/步</td>
+<td>可接受(decode step ~6-8ms 的 1-2%)</td>
+</tr>
+<tr>
+<td>跨机 IB 50GB/s</td>
+<td>同左</td>
+<td>×18</td>
+<td>1-2ms/步(占 20-40%)</td>
+</tr>
+</tbody></table>
+<p>另外 ring all-reduce 的消息延迟随 N 增长(跳数 N-1),TP16 需要两个 NVLink 域拼——NVSwitch(HGX 节点的 NVLink 交换 fabric:让 8 卡等价于全连接高速网)域是 8 卡边界,<strong>TP 的天花板由 NVLink 拓扑画,不由算法画</strong>。</p>
+<p><strong>TP 的延迟 scaling 是超线性的</strong>(动手实验验证):TP2→TP4→TP8,单 token 延迟并非 1/2、1/4、1/8 下降——权重字节 ÷tp(理想)− 通信增量 − all-reduce 跳数延迟 − 负载不均。<strong>物理下界(BF16 权重 ÷ 3.35TB/s)+ 典型值 [估算]</strong>:70B decode,TP2 ≥ 20.9ms(典型 ~22-25ms)、TP4 ≥ 10.4ms(~12-14ms)、TP8 ≥ 5.2ms(~6-8ms,含通信/KV 读/采样)——非 1/4、1/8 关系 → &quot;TP 加卡的边际收益递减&quot;是面试要会的结论。</p>
+<h2 id="s3">15.3 [进阶] 通信-计算 Overlap</h2>
+<p><strong>形态 1:层块 overlap(通用)</strong>:把一层切成 2-4 个块,块 k 的 all-reduce 与块 k+1 的 GEMM 在不同 stream 上重叠。代价:同步点增加、实现复杂;收益:小消息 all-reduce(μs 级)完全藏进 GEMM(ms 级)后面。</p>
+<p><strong>形态 2:layerwise overlap(MoE 场景,DeepSeek 实践)</strong>:</p>
+<pre><code>layer i:   expert GEMM(本地计算)          ──► 下一层 all-to-all 可提前发起
+layer i+1: all-to-all 传输(通信 stream) ──► 与 layer i 的 GEMM 重叠
+</code></pre>
+<p>DeepEP low-latency 模式的 IBGDA 设计正是为此:GPU 端直接 post RDMA,通信与计算在同一 GPU 上并行,不占 CPU。<strong>前提:token 的路由在上一层 router 后已知 → 传输目标可提前确定</strong>。</p>
+<p><strong>形态 3:NVLS(NVLink SHARP,硬件侧)</strong>:节点内 all-reduce 由 NVSwitch 硬件做规约,省掉 ring 的多跳软件通信——NCCL 自动选择(NCCL_ALGO=NVLS,Ch18),小-中消息延迟显著降低。</p>
+<h2 id="s4">15.4 [进阶] TP 源码走读</h2>
+<p><strong>vLLM(SGLang 同构,路径有异)</strong>:</p>
+<ol>
+<li><strong>parallel state</strong>:<code>vllm/distributed/parallel_state.py</code> 的 <code>GroupCoordinator</code>(持有 torch ProcessGroup + 通信后端封装);<code>get_tp_group()</code> 全局取 TP 组。启动时按 <code>world_size</code> 拓扑切出 TP/PP/DP 组(Ch14 的层级关系在这里落实)</li>
+<li><strong>all-reduce 封装</strong>:小消息(经验阈值 ~几百 KB 以下)走 <strong>custom all-reduce</strong>(symmetric memory / P2P 直连,<code>vllm/distributed/device_communicators/</code>),大消息走 NCCL——<strong>NCCL 的小消息延迟地板高,自研 P2P AR 在 decode 尺度上更快</strong>(这就是&quot;vLLM 不用 NCCL 做 decode all-reduce&quot;的完整答案)</li>
+<li><strong>forward 中通信位置</strong>:<code>ColumnParallelLinear.forward</code> 无通信(输出切分),<code>RowParallelLinear.forward</code> 尾部 <code>tensor_model_parallel_all_reduce</code>(15.1 的两个点);attention 层 <code>unified attention</code> 前后无通信</li>
+<li><strong>与 CUDA graph 的兼容(接 Ch12)</strong>:all-reduce 是<strong>固定 shape + 固定通信组</strong>的 kernel 序列 → 可进图;decode 分桶捕获时,图内的通信参数(batch 桶大小)固定。动态 shape 的 prefill 不进图;EP 的 all-to-all(decode 桶)同样可进图——<strong>&quot;通信进 graph&quot; 的判据 = 消息 shape 与通信拓扑静态</strong></li>
+</ol>
+<p><strong>SGLang 差异点</strong>:<code>python/sglang/srt/distributed/</code> 同构;额外有 <strong>overlap scheduling</strong>(CPU 调度下一 step 与 GPU 当前 step 重叠,Ch6 的调度器细节)与 RadixCache 的 block 间接(Ch12 的 graph 兼容性)。</p>
+<blockquote>
+<p><strong>踩坑框:&quot;TP 显存不够就开更大 TP&quot;</strong>
+三个检查顺序:① 是否先试了 KV 量化/压缩(Ch5,不改拓扑);② 是否先试了 DP 减并发(Ch19,不改拓扑);③ TP 加大的通信与延迟代价(15.2 超线性)。<strong>TP 是&quot;装不下&quot;的最后手段,不是第一反应。</strong></p>
+</blockquote>
+<h2 id="s5">动手</h2>
+<p><strong>实验 15.1(半天,8 卡或 ≥2 卡)</strong>:70B(或可用最大模型)TP2 / TP4 / TP8:</p>
+<ol>
+<li>decode 单请求延迟、batch=16 吞吐(Ch2 模板)</li>
+<li>画 &quot;TP 规模 vs 单 token 延迟&quot; 曲线,拟合超线性度(1/tp 理想线的偏离)</li>
+<li>nsys 抓 TP4 的一个 step:all-reduce kernel 时间占比;开/关 custom AR(vLLM 环境变量)对比小消息延迟</li>
+<li>交付物:scaling 表 + 结论(该模型该负载下&quot;最优 TP = ?&quot;)</li>
+</ol>
+<h2 id="s6">章末自测</h2>
+<ol>
+<li>画出一层 Megatron TP 布局:哪四个矩阵是列切/行切?两个 all-reduce 发生在哪?</li>
+<li>70B GQA(8 kv heads)TP16 时 kv head 怎么处理?显存代价?</li>
+<li>&quot;每层 2 次 all-reduce&quot;能否换形式?SP 的 all-gather + reduce-scatter 换来什么?</li>
+<li>用数字链解释 TP ≤ 8;TP2→TP8 延迟为何不是 1/4?</li>
+<li>[进阶]DeepSeek 的 layerwise overlap 为什么可行(router 提前知道路由)?</li>
+</ol>
+<h2 id="s7">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-D07~D14:&quot;TP 一层几次通信?&quot;&quot;vLLM 为什么不用 NCCL 做 decode all-reduce?&quot;&quot;TP 显存不够怎么办?&quot;&quot;GQA + 大 TP 的 kv head 处理?&quot;</li>
+<li>Ch29 案例 1/2 的节点内拓扑决策都落在这章。</li>
+</ul>
+<footer><a href="ch14.html">上一篇</a><a href="ch16.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>

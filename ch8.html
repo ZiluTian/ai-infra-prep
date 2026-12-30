@@ -1,0 +1,152 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>量化与数值格式 · AI Infra Prep</title><link rel="stylesheet" href="style.css"><body data-page="7"><header><nav class="wrap"><a class="brand" href="./"><svg width="34" height="36" viewBox="0 0 34 36" fill="#305cef"><path d="M1 10 17 2 33 10 17 18ZM1 18l5-2.5L17 21l11-5.5 5 2.5-16 8ZM1 26l5-2.5L17 29l11-5.5 5 2.5-16 8Z"/></svg>AI Infra Prep</a><button id="search" aria-label="搜索"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><span>搜索全书</span><kbd>/</kbd></button><button id="saved" aria-label="我的收藏"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button><button id="theme" aria-label="切换深色模式"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg></button><a aria-label="GitHub" href="https://github.com/ZiluTian/ai-infra-prep"><svg viewBox="0 0 16 16" width="22" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.83 1.22.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.33c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg></a></nav></header><main class="wrap reader"><aside><a href="./">全书目录</a><a href="#s1">8.1 数值格式</a><a href="#s2">8.2 后训练量化(PTQ):三个流派</a><a href="#s3">8.3 W8A8 / FP8 推理路径</a><a href="#s4">8.4 精度评估方法(PPL 不够)</a><a href="#s5">8.5 [进阶]</a><a href="#s6">动手:量化三方对比</a><a href="#s7">章末自测</a><a href="#s8">面试钩子</a></aside><article><div class="row"><a href="./">全书目录</a><button aria-label="收藏" data-id="7"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 21V4h12v17l-6-4Z"/></svg></button></div><h1>第 8 章 量化与数值格式</h1>
+<blockquote>
+<p>难度 ★★★★ | 目标 ~25 页 | 前置:Ch3、Ch10(荐)</p>
+<p><strong>读完本章你能做什么</strong></p>
+<ol>
+<li>对比 FP16/BF16/FP8(E4M3/E5M2)/FP4/INT8/INT4 的位布局,解释&quot;H100 FP8 为何 2×&quot;</li>
+<li>讲清 GPTQ / AWQ / SmoothQuant 的原理(各一句话 + 一张图)</li>
+<li>区分 weight-only(W4A16)与 W8A8/FP8 推理路径的 kernel 差异与收益来源</li>
+<li>设计量化模型的精度评估流程(为什么 perplexity 不够)</li>
+<li>[进阶]评估 MoE/router 敏感度、B200 上 NVFP4 的落地</li>
+</ol>
+</blockquote>
+<h2 id="s1">8.1 数值格式</h2>
+<table>
+<thead>
+<tr>
+<th>格式</th>
+<th>符号/指数/尾数</th>
+<th>动态范围</th>
+<th>相对精度</th>
+<th>主要用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>FP16</td>
+<td>1/5/10</td>
+<td>±65504</td>
+<td>高(10 位)</td>
+<td>推理权重(小模型)</td>
+</tr>
+<tr>
+<td>BF16</td>
+<td>1/8/7</td>
+<td>±3.4×10³⁸(同 FP32)</td>
+<td>低(7 位)</td>
+<td>训练/推理默认</td>
+</tr>
+<tr>
+<td>FP8 E4M3</td>
+<td>1/4/3</td>
+<td>±448</td>
+<td>中</td>
+<td>前向(权重+激活)</td>
+</tr>
+<tr>
+<td>FP8 E5M2</td>
+<td>1/5/2</td>
+<td>±57344</td>
+<td>低</td>
+<td>梯度(范围优先)</td>
+</tr>
+<tr>
+<td>NVFP4</td>
+<td>E2M1 + FP8 block scale</td>
+<td>极小</td>
+<td>粗</td>
+<td>B200 权重/激活(Blackwell)</td>
+</tr>
+<tr>
+<td>MXFP4</td>
+<td>E2M1 + E8M0 scale(32 元素组)</td>
+<td>小</td>
+<td>粗</td>
+<td>同上(标准 OCP 格式)</td>
+</tr>
+<tr>
+<td>INT8</td>
+<td>8 位整</td>
+<td>±127</td>
+<td>线性</td>
+<td>W8A8</td>
+</tr>
+<tr>
+<td>INT4</td>
+<td>4 位整</td>
+<td>±7</td>
+<td>粗</td>
+<td>W4A16(per-group scale 必须)</td>
+</tr>
+</tbody></table>
+<p>要点:</p>
+<ul>
+<li><strong>量化 ≠ 单纯减 bit</strong>,是&quot;值 → scale × 码字&quot;。误差两大来源:<strong>范围裁剪</strong>(outlier 超出动态范围)+ <strong>台阶舍入</strong>(精度不足)</li>
+<li>FP8 的 E4M3/E5M2 分工:前向用 E4M3(精度优先,范围够用),梯度用 E5M2(范围优先)——同一个 &quot;FP8&quot; 名字下两种格式</li>
+</ul>
+<p><strong>H100 FP8 为何 2×(面试必须两步答)</strong>:</p>
+<ol>
+<li><strong>指令级</strong>:H100 tensor core 的 FP8 MMA 指令吞吐是 FP16 的 2×(同一流水线,每 lane 多处理一个元素)</li>
+<li><strong>Roofline 级(Ch1 §1.5)</strong>:decode memory-bound → 权重字节减半,直接 ~2× 带宽收益;prefill compute-bound → 吃满指令级 2×
+<strong>两条路叠加,FP8 在 decode 上收益最大</strong>——这正是&quot;量化主要服务 decode&quot;的定量根据。</li>
+<li>B200:NVFP4 tensor core 再 ×2(FP4 dense ≈ 2× FP8),MoE 与 decode 受益最大</li>
+</ol>
+<h2 id="s2">8.2 后训练量化(PTQ):三个流派</h2>
+<p><strong>GPTQ(二阶误差补偿)</strong>:逐层做 Hessian(激活二阶统计),按列量化、把舍入误差&quot;加到&quot;未量化列上补偿。质量稳、校准慢(每层 Hessian)。</p>
+<p><strong>AWQ(激活感知)</strong>:观察 ~1% 的 <strong>salient channels</strong>(激活幅度大的通道)贡献了大部分误差;对这些通道做 per-channel scale 保护,再整体量化。无 Hessian,快,工程上最常用。</p>
+<p><strong>SmoothQuant(难度迁移,W8A8 的前提)</strong>:W8A8 的难点是<strong>激活 outlier</strong>(权重量化容易,激活难)。按通道乘除一个因子 s:Y = (X/s)·(s·W) —— 数学等价,把激活的动态范围难点&quot;迁移&quot;一部分到权重侧,两边都变得可量化。</p>
+<p><strong>weight-only W4A16 / W4A8</strong>:</p>
+<ul>
+<li>权重 INT4/FP4(per-group scale,group 通常 64/128),激活 FP16(或 FP8)</li>
+<li>kernel:GEMV/GEMM 内融合 dequant(或 LUT-GEMV:查表代替乘)</li>
+<li>收益:H100 decode 权重字节 ↓2-4× → 带宽收益(Ch1 roofline);prefill 收益小(compute-bound)</li>
+<li>代价:dequant 开销、精度损失(4bit 台阶粗)</li>
+</ul>
+<p><strong>校准集</strong>:128-512 条<strong>真实任务分布</strong>样本。校准集错了 = 量化白做:out-of-domain 样本 → Hessian/scale 估计偏差 → 误差在真实流量上放大。</p>
+<h2 id="s3">8.3 W8A8 / FP8 推理路径</h2>
+<ul>
+<li><strong>FP8 GEMM</strong>:权重 FP8 + 激活 FP8 → FP8 tensor core;<strong>per-token / per-block 动态 scale</strong>(DeepGEMM:JIT + TMA multicast,配合 TP,Ch12)</li>
+<li><strong>TransformerEngine</strong>:PyTorch 侧 FP8 autocast 封装,自动维护 scale / amax 历史(动态量化需要&quot;先估计范围再量化&quot;,amax 用滑动统计)</li>
+<li><strong>KV FP8</strong>:Ch5 §5.5.1(显存减半、并发 ×2、近无损)</li>
+<li>经验精度序(7B+ 模型,可复测):<strong>FP8 W8A8 ≈ 近无损 &gt; INT8 W8A8(SmoothQuant) &gt; W4A16(小损,任务相关)&gt; W4A8/FP4(需 B200 + 精校准)</strong></li>
+</ul>
+<h2 id="s4">8.4 精度评估方法(PPL 不够)</h2>
+<ol>
+<li><strong>perplexity</strong>(wikitext/c4):粗筛。PPL +0.1 可能已经打坏下游任务——PPL 是语料平均,看不见长尾</li>
+<li><strong>任务 benchmark</strong>:生产任务集(chat / 代码 / RAG / 结构化输出),样本 ≥ 100,对比 BF16 基线的 Δ</li>
+<li><strong>长上下文退化</strong>:量化误差随序列累积,8K / 32K 各测一组</li>
+<li><strong>few-shot / 指令遵循</strong>:结构化输出格式错误率是敏感指标</li>
+<li><strong>MoE 特化</strong>:router(小矩阵、指数敏感)与 shared expert 常保高精度;routed expert 可激进</li>
+<li><strong>报告模板</strong>:模型 / 位宽 / 校准集 / 各任务 Δ / 长上下文 Δ / 延迟-吞吐变化(接 Ch2 口径)</li>
+</ol>
+<blockquote>
+<p><strong>案例框(合成)&quot;PPL 只涨 0.05,为什么代码任务掉了 3 个点?&quot;</strong>
+代码 token 长尾(罕见符号/标识符)的量化误差大,而 PPL 在通用语料上平均,完全看不到。教训:<strong>在自己的目标任务上评估,不在 PPL 上评估</strong>。</p>
+</blockquote>
+<h2 id="s5">8.5 [进阶]</h2>
+<ul>
+<li><strong>MoE 量化</strong>:per-expert per-group scale;热 expert 保高精度、冷 expert 激进(流量分布决定精度分配,接 Ch16 热 expert)</li>
+<li><strong>QAT</strong>:PTQ 不够时(小模型、极端位宽)用训练期伪量化;成本是训练流水线,生产团队少用</li>
+<li><strong>动态量化</strong>:FP8 推理基本用动态 scale(per-token/per-block,运行时 amax),静态 scale 只用于权重</li>
+<li><strong>B200 + NVFP4</strong>:DeepSeek 系生产部署实践;成本模型:权重字节 1/4 → 单卡模型容量 ×4,decode 带宽 ×4(理想),prefill 吃 FP4 tensor core</li>
+<li><strong>量化 × 投机解码</strong>:draft 模型可以更激进量化——rejection 采样保证输出仍无损(Ch7),但 draft 分布偏离变大 → <strong>α 下降</strong>,要实测加速比</li>
+</ul>
+<h2 id="s6">动手:量化三方对比</h2>
+<p><strong>实验 8.1(半天)</strong>:7B BF16 vs FP8(预量化权重或 vLLM <code>--quantization fp8</code>)vs AWQ 4bit:</p>
+<pre><code>每组:Ch2 压测模板(吞吐/TTFT/TPOT)+ PPL + 一个任务 benchmark(100 样本)
+记录:位宽 / 校准集 / ΔPPL / Δ任务 / 吞吐倍数 / KV 选项(FP16 vs FP8)
+</code></pre>
+<p>交付物:&quot;量化选型表&quot;——面试里&quot;你们怎么选量化&quot;的完整证据。</p>
+<h2 id="s7">章末自测</h2>
+<ol>
+<li>H100 FP8 2× 的两步回答(指令级 + roofline 级)</li>
+<li>AWQ&quot;保护&quot;什么?SmoothQuant&quot;迁移&quot;什么?GPTQ 用什么做补偿?</li>
+<li>W4A16 与 W8A8 的 kernel/收益/适用差异</li>
+<li>校准集为什么是 128-512 条真实样本?用随机文本校准会怎样?</li>
+<li>[进阶]为什么 draft 模型可以更激进量化而不破坏&quot;无损&quot;?对 α 有什么影响?</li>
+</ol>
+<h2 id="s8">面试钩子</h2>
+<ul>
+<li>支撑 Ch28-B34~B40:&quot;FP8 2× 怎么实现的?&quot;&quot;GPTQ/AWQ 原理?&quot;&quot;KV 量化损失怎么评估?&quot;&quot;MoE 怎么 4bit 落地?&quot;</li>
+<li>Ch29 案例 4(成本降 10×):量化是第一杠杆(权重字节 ↓ → 卡数 ↓ + decode 提速)。</li>
+</ul>
+<footer><a href="ch7.html">上一篇</a><a href="ch9.html">下一篇</a></footer></article></main><dialog><form method="dialog"><strong></strong><button>关闭</button></form><input placeholder="搜索章节、术语与正文"><div id="results"></div></dialog><script src="data.js"></script><script src="app.js"></script></body></html>
