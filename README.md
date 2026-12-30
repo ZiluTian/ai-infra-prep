@@ -1,5 +1,7 @@
 # 《大模型推理部署与加速》书籍项目
 
+**[在线阅读《大模型推理部署与加速》](https://zilutian.github.io/ai-infra-prep/)**
+
 > 目标:写一本能帮助读者达到「大模型部署与推理加速专家」水平的书——覆盖 vLLM / SGLang / TensorRT-LLM 源码级优化、CUDA 算子、TP/EP/PP/CP 分布式推理、TTFT/TPOT 性能优化闭环与线上稳定性,并以面试题库与系统设计案例收尾。
 
 ## 设计原则
